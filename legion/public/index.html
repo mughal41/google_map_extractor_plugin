@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Legion</title>
+<meta name="theme-color" content="#4a5cf0">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/motion.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<aside class="side">
+  <a class="brand" href="#overview"><img class="logo" src="/logo.svg" alt="" width="36" height="36">Legion</a>
+  <nav id="nav" aria-label="Pages"></nav>
+  <div id="fleet-card" class="fleet-card"></div>
+</aside>
+<div class="main">
+  <header class="top">
+    <div><h1 id="title">Legion</h1><p id="subtitle" class="sub">Connecting to the General</p></div>
+    <div class="top-actions">
+      <label id="search-box" class="search"><span id="search-icon"></span><input id="search" type="text" placeholder="Search any country or town" aria-label="Search any country or town"></label>
+      <a id="bell" class="round" href="#alerts" aria-label="Alerts"></a>
+      <button id="settings" class="round" type="button" aria-label="Settings"></button>
+      <button id="help" class="round" type="button" aria-label="Help and guided tour"></button>
+      <span id="page-action"></span>
+    </div>
+  </header>
+  <p id="offline" class="strip bad" role="alert" hidden></p>
+  <main>
+    <div id="overview" class="page" hidden></div>
+    <div id="places" class="page" hidden></div>
+    <div id="categories" class="page" hidden></div>
+    <div id="schedule" class="page" hidden></div>
+    <div id="data" class="page" hidden></div>
+    <div id="fleet" class="page" hidden></div>
+    <div id="alerts" class="page" hidden></div>
+  </main>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="notices" role="status" popover="manual"></div>
+<div id="tip" role="tooltip" hidden></div>
+</body>
+</html>

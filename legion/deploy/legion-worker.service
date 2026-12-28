@@ -1,0 +1,23 @@
+[Unit]
+Description=Legion worker (headless Google Maps search)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=legion
+WorkingDirectory=/opt/legion
+EnvironmentFile=/etc/legion/legion.env
+ExecStart=/usr/local/bin/node --expose-gc src/cli.ts work
+# Leaves a mark when the kernel stops Legion for using too much memory, so the dashboard can say so.
+ExecStopPost=/bin/sh -c '[ "$SERVICE_RESULT" != oom-kill ] || touch /var/lib/legion/memory-kill'
+StateDirectory=legion
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=30
+MemoryMax=900M
+ProtectSystem=strict
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

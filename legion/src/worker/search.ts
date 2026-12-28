@@ -1,0 +1,155 @@
+/** Runs one Google Maps search in headless Chromium and returns the places in it. */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { decodeResponse, UnreadableResponseError } from '../maps/decode.ts';
+import { parseSearchResponse, rawPlaces } from '../maps/parser.ts';
+import type { FailCode, Job, Place } from '../protocol.ts';
+import { isTileFull, searchUrl } from '../plan/tiles.ts';
+
+const PAGE_SIZE = 20;
+const MAX_PAGES = 6;
+const FIRST_RESPONSE_MS = 45_000;
+const NEXT_RESPONSE_MS = 4_000;
+const SCROLL_ATTEMPTS = 5;
+/** A fresh browser now and then keeps memory flat. */
+const JOBS_PER_BROWSER = 25;
+
+export class SearchError extends Error {
+  readonly code: FailCode;
+  constructor(code: FailCode, message: string) { super(message); this.code = code; }
+}
+
+export interface SearchResult { places: Place[]; pages: number; saturated: boolean }
+
+export function blockingReason(url: string, status = 200): FailCode | null {
+  const { hostname, pathname } = new URL(url);
+  if (hostname.startsWith('consent.')) return 'CONSENT_REQUIRED';
+  if (pathname.startsWith('/sorry') || status === 429 || status === 403) return 'BLOCKED';
+  return null;
+}
+
+/** Keeps the last reply that could not be read, so its cause can be found without searching again. */
+async function keepForInspection(url: string, headers: Record<string, string>, body: Buffer): Promise<void> {
+  const folder = process.env.STATE_DIRECTORY;
+  if (!folder) return;
+  await writeFile(`${folder}/unreadable.json`, JSON.stringify({ at: new Date(), url, headers })).catch(() => undefined);
+  await writeFile(`${folder}/unreadable.bin`, body).catch(() => undefined);
+}
+
+/** Keeps the first places of each category as Google sent them. New fields can then be found without another search. */
+async function keepSample(category: string, body: string): Promise<void> {
+  const folder = process.env.STATE_DIRECTORY;
+  if (!folder) return;
+  try {
+    await mkdir(`${folder}/samples`, { recursive: true });
+    await writeFile(`${folder}/samples/${category.replace(/\W+/g, '_')}.json`, JSON.stringify(rawPlaces(body, 5)), { flag: 'wx' });
+  } catch { /* It exists already, or the disk is full. Neither may stop a search. */ }
+}
+
+export class MapsSearcher {
+  #browser: Browser | null = null;
+  #context: BrowserContext | null = null;
+  #jobs = 0;
+
+  async run(job: Job): Promise<SearchResult> {
+    const context = await this.#open();
+    const page = await context.newPage();
+    try {
+      return await this.#search(page, job);
+    } catch (error) {
+      if (error instanceof SearchError) throw error;
+      if (error instanceof UnreadableResponseError || error instanceof SyntaxError) throw new SearchError('PARSER_DRIFT', error.message);
+      const message = (error as Error).message.split('\n')[0] ?? 'Unknown error';
+      if (!this.#browser?.isConnected()) { await this.close(); throw new SearchError('BROWSER_ERROR', message); }
+      throw new SearchError((error as Error).name === 'TimeoutError' ? 'TIMEOUT' : 'BROWSER_ERROR', message);
+    } finally {
+      await page.close().catch(() => undefined);
+    }
+  }
+
+  async close(): Promise<void> {
+    const browser = this.#browser;
+    this.#browser = null;
+    this.#context = null;
+    this.#jobs = 0;
+    await browser?.close().catch(() => undefined);
+  }
+
+  async #open(): Promise<BrowserContext> {
+    if (this.#jobs >= JOBS_PER_BROWSER || !this.#browser?.isConnected()) await this.close();
+    this.#jobs += 1;
+    if (this.#context) return this.#context;
+    this.#browser = await chromium.launch({ chromiumSandbox: true });
+    this.#context = await this.#browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+    // Map pictures are not needed; skipping them saves Google and this server most of the traffic.
+    await this.#context.route(/\/maps\/vt|\.googleusercontent\.com\/|streetviewpixels/, (route) => route.abort());
+    return this.#context;
+  }
+
+  async #search(page: Page, job: Job): Promise<SearchResult> {
+    const bodies: Promise<string>[] = [];
+    let blocked: FailCode | null = null;
+    page.on('response', (response) => {
+      if (!response.url().startsWith('https://www.google.com/search?tbm=map')) return;
+      blocked ??= blockingReason(response.url(), response.status());
+      if (response.ok()) {
+        const body = response.body().then(async (bytes) => {
+          try { return decodeResponse(bytes, response.headers()['content-encoding']); } catch (error) {
+            await keepForInspection(response.url(), await response.allHeaders(), bytes);
+            throw error;
+          }
+        });
+        // It is awaited later; without this a failure in between would end the process.
+        body.catch(() => undefined);
+        bodies.push(body);
+      }
+    });
+    const waitForPage = async (count: number, timeout: number): Promise<boolean> => {
+      const deadline = Date.now() + timeout;
+      while (bodies.length < count && Date.now() < deadline) {
+        blocked ??= blockingReason(page.url());
+        if (blocked) throw new SearchError(blocked, `Google answered with ${new URL(page.url()).pathname}`);
+        await page.waitForTimeout(250);
+      }
+      return bodies.length >= count;
+    };
+
+    const response = await page.goto(searchUrl(job.query, job.tile), { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    blocked = blockingReason(page.url(), response?.status());
+    if (!await waitForPage(1, FIRST_RESPONSE_MS)) throw new SearchError('TIMEOUT', 'No search response');
+
+    const places = new Map<string, Place>();
+    let pages = 0;
+    for (;;) {
+      const batch = parseSearchResponse(await bodies[pages]!);
+      if (!pages) await keepSample(job.category, await bodies[0]!);
+      pages += 1;
+      for (const place of batch) places.set(place.placeId, place);
+      if (batch.length < PAGE_SIZE || pages >= MAX_PAGES) break;
+      if (!await this.#scrollForMore(page, (timeout) => waitForPage(pages + 1, timeout))) break;
+    }
+    if (!places.size) {
+      await page.waitForTimeout(2000);
+      const cards = await page.locator('[role="feed"] a[href*="/maps/place/"]').count();
+      if (cards) throw new SearchError('PARSER_DRIFT', `${cards} results on screen but none could be read`);
+    }
+    const found = [...places.values()];
+    return { places: found, pages, saturated: isTileFull(job.tile, found) };
+  }
+
+  /** Scrolls until the next page arrives. One scroll is not enough: the list ignores it while still loading. */
+  async #scrollForMore(page: Page, arrived: (timeout: number) => Promise<boolean>): Promise<boolean> {
+    const feed = page.locator('[role="feed"]').first();
+    await feed.waitFor({ timeout: 10_000 });
+    for (let attempt = 0; attempt < SCROLL_ATTEMPTS; attempt += 1) {
+      await page.waitForTimeout(1500 + Math.random() * 1500);
+      const ended = await feed.evaluate((element) => {
+        element.scrollTo(0, element.scrollHeight);
+        return /reached the end of the list/i.test(element.textContent ?? '');
+      });
+      if (ended) return false;
+      if (await arrived(NEXT_RESPONSE_MS)) return true;
+    }
+    return false;
+  }
+}

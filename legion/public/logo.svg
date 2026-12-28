@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Legion">
+  <!-- A map pin standing on a rank chevron. -->
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#4a5cf0"/><stop offset="1" stop-color="#2fa9e6"/></linearGradient></defs>
+  <rect width="64" height="64" rx="16" fill="url(#g)"/>
+  <path fill="#fff" fill-rule="evenodd" d="M32 9a14 14 0 0 1 11.400 22.100L32 45.500 20.600 31.100A14 14 0 0 1 32 9zM32 17.600a5.400 5.400 0 1 0 0 10.800 5.400 5.400 0 0 0 0-10.800z"/>
+  <path fill="none" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round" d="M18.500 39.500L32 54.500 45.500 39.500"/>
+</svg>

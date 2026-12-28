@@ -1,0 +1,22 @@
+[Unit]
+Description=Legion hub (job queue and dashboard)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+User=legion
+WorkingDirectory=/opt/legion
+EnvironmentFile=/etc/legion/legion.env
+ExecStart=/usr/local/bin/node src/cli.ts hub
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=legion
+StateDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target

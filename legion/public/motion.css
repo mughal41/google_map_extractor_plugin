@@ -1,0 +1,38 @@
+/* The ten transitions. Each one answers something the person or the fleet did, and all stop when less motion is asked for. */
+@property --r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --p { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+:root { --spring: cubic-bezier(.34, 1.56, .64, 1); --out: cubic-bezier(.16, 1, .3, 1); }
+
+/* Everything can be pointed at. */
+.stat, .cat, .cluster, .soldier, .rows > li, .country-item, .gantt-row, .checks li, .facts > div, .limits li { transition: transform .18s var(--out), box-shadow .18s, border-color .18s, background-color .18s; }
+.card { transition: border-color .18s, box-shadow .18s; } .card:hover { border-color: #c9d4fb; }
+.stat:hover, .cat:hover, .cluster:hover, .soldier:hover { transform: translateY(-2px); box-shadow: 0 4px 8px rgb(40 60 130 / .06), 0 14px 32px rgb(40 60 130 / .12); }
+.rows > li:hover, .gantt-row:hover, .country-item:hover, .facts > div:hover { box-shadow: 0 0 0 1px #c9d4fb, 0 4px 14px rgb(40 60 130 / .08); }
+#tip { position: fixed; z-index: 20; inset: auto; margin: 0; display: grid; gap: 1px; max-width: 290px; padding: 10px 13px; border-radius: 12px; background: #fff; border: 1px solid #d5dcef; box-shadow: 0 12px 32px rgb(40 60 130 / .18); color: var(--ink); font-size: 13px; pointer-events: none; animation: tip .16s var(--out); } #tip span { color: var(--muted); } @keyframes tip { from { opacity: 0; transform: translateY(4px); } }
+
+/* 1 Physics drag and drop: motion.js moves .ghost on a spring. */
+.ghost { position: fixed; z-index: 15; margin: 0; pointer-events: none; box-shadow: 0 22px 50px rgb(30 45 110 / .28); border-color: #b9c6fb; list-style: none; will-change: transform; } .cat.ghost { transition: none; } .lifted { opacity: .35; border: 1px dashed #8fa0ee; } .dragging, .dragging * { cursor: grabbing !important; user-select: none; }
+/* 2 Hue rotation: while a soldier searches, while an install runs, and on the main button. */
+@keyframes hue { to { filter: hue-rotate(-34deg); } }
+.portrait.live, .primary.working { animation: hue 2.4s ease-in-out infinite alternate; } .primary { transition: filter .35s; } .primary:hover:not(:disabled) { filter: hue-rotate(-18deg) brightness(1.05); }
+/* 3 Flipping chevron */
+.chev { transition: transform .38s var(--spring); } [aria-expanded=true] .chev { transform: perspective(60px) rotateX(180deg); }
+/* 4 Morphing icons: the three lines bend from one shape into the next. */
+.morph path { transition: d .32s var(--out); }
+/* 5 Reasoning scroll */
+.stream { height: 190px; overflow: auto; scrollbar-width: none; padding: 60px 2px 4px; mask: linear-gradient(transparent, #000 55%); } .stream p { padding: 5px 0; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } .stream p:last-child { color: var(--ink); font-weight: 550; } dialog .stream { height: 120px; background: #f4f6fd; border-radius: 14px; padding: 40px 14px 8px; }
+/* 6 Overshoot toggle */
+.switch { flex: none; width: 40px; min-height: 24px; height: 24px; padding: 2px; border: 0; border-radius: 12px; background: #cbd4ea; justify-content: flex-start; transition: background-color .2s; } .switch i { width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(20 30 70 / .3); transition: transform .42s cubic-bezier(.3, 1.9, .5, 1); } .switch[aria-checked=true] { background: var(--blue); } .switch[aria-checked=true] i { transform: translateX(16px); } .switch:active { transform: none; }
+/* 7 Diagonal badge pop */
+.corner { position: absolute; z-index: 1; top: 13px; right: -27px; width: 98px; padding: 3px 0; text-align: center; font-size: 11px; font-weight: 700; color: #fff; background: linear-gradient(90deg, #3f51e2, #2475d2); transform: rotate(45deg); animation: corner .55s var(--spring) .1s backwards; pointer-events: none; } @keyframes corner { from { transform: translate(46px, -46px) rotate(45deg) scale(.4); } } .soldier:has(.corner) .soldier-top { padding-right: 38px; }
+.dot, .count { animation: pop .5s var(--spring) backwards; } @keyframes pop { from { transform: translate(-12px, 12px) scale(0); } }
+/* 8 Stacking banners */
+#notices { position: fixed; inset: auto 24px 24px auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; width: min(400px, calc(100vw - 24px)); } #notices:popover-open { display: grid; } .notice { grid-area: 1 / 1; align-self: end; position: relative; overflow: hidden; display: flex; align-items: center; gap: 12px; padding: 12px; color: var(--ink); background: linear-gradient(120deg, #fff, #f1f5ff); border: 1px solid #d5dcef; border-radius: 16px; box-shadow: 0 14px 38px rgb(40 60 130 / .18); transform: translateY(calc(var(--i) * -10px)) scale(calc(1 - var(--i) * .05)); opacity: calc(3 - var(--i)); z-index: calc(9 - var(--i)); transition: transform .45s var(--out), opacity .25s; animation: arrive .5s var(--spring); } .notice .tile { flex: none; background: linear-gradient(135deg, var(--blue), #3192e0); color: #fff; } .notice[data-tone=bad] .tile { background: #fde9eb; color: var(--critical); } .notice-text { flex: 1; font-weight: 550; overflow-wrap: anywhere; } .notice .undo { min-height: 34px; padding: 4px 14px; background: var(--soft); border-color: transparent; color: var(--blue-deep); }
+#notices:hover .notice:not(.gone), #notices:focus-within .notice:not(.gone) { transform: translateY(calc(var(--i) * -100% - var(--i) * 8px)); } .notice.gone { opacity: 0; transform: translateX(60px); } .countdown { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: linear-gradient(90deg, var(--blue), var(--sky)); transform-origin: left; animation: countdown linear forwards; } .notice[data-tone=bad] .countdown { background: var(--critical); } #notices:hover .countdown, #notices:focus-within .countdown { animation-play-state: paused; } @keyframes countdown { to { transform: scaleX(0); } } @keyframes arrive { from { transform: translateY(50px) scale(.94); opacity: 0; } }
+.deck { display: grid; padding-bottom: 14px; } .deck .suggest { grid-area: 1 / 1; z-index: calc(5 - var(--i)); transform: translateY(calc(var(--i) * 8px)) scale(calc(1 - var(--i) * .02)); transform-origin: bottom; background: #f8faff; transition: transform .45s var(--out); animation: arrive .4s var(--out); } .deck .suggest[aria-hidden=true] > * { visibility: hidden; }
+/* 9 Ease-out resize: heights are measured in dom.js; bars and rings follow here. */
+.bar i, .block { transition: width .7s var(--out), left .7s var(--out), background-color .3s; } .arc { transition: stroke-dasharray .9s var(--out); } .portrait { transition: --p .9s var(--out); } dialog[open] { animation: open .3s var(--out); } @keyframes open { from { opacity: 0; transform: translateY(14px) scale(.98); } }
+/* 10 Dot field reveal: opens once on arrival, then again from the pointer. */
+.dots { position: relative; } .dots > * { position: relative; z-index: 1; } .dots::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(circle, rgb(255 255 255 / .5) 1.1px, transparent 1.6px) 0 0 / 13px 13px; --r: 130px; mask: radial-gradient(circle at var(--x, 100%) var(--y, 0%), #000, transparent var(--r)); transition: --r .7s var(--out); animation: reveal 1.1s var(--out); } .dots:hover::after { --r: 330px; } @keyframes reveal { from { --r: 0px; } } .dots > .corner { position: absolute; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
