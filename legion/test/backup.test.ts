@@ -195,6 +195,8 @@ describe('password and backups', { skip: url ? false : 'LEGION_TEST_DATABASE_URL
     const cookieOf = (r: Response) => r.headers.get('set-cookie')!.split(';')[0]!;
     try {
       assert.equal((await fetch(`${base}/api/status`)).status, 200, 'open on a private network until there is a password');
+      const outside = (from: string) => ({ headers: { 'x-forwarded-for': from, 'x-forwarded-proto': 'https' } });
+      for (const from of ['203.0.113.7', '127.0.0.1']) assert.equal((await fetch(`${base}/api/status`, outside(from))).status, 403, 'never open through a web server without a password');
       assert.equal((await post('/api/control', { action: 'password', next: 'short' })).status, 400);
       const set = await post('/api/control', { action: 'password', next: 'correct horse battery' });
       assert.match(set.headers.get('set-cookie')!, /HttpOnly; SameSite=Strict/);
@@ -217,6 +219,9 @@ describe('password and backups', { skip: url ? false : 'LEGION_TEST_DATABASE_URL
       const answers = await Promise.all(Array.from({ length: 9 }, () => post('/api/login', { password: 'guess' })));
       assert.ok(answers.filter((r) => r.status === 403).length <= 5);
       assert.equal((await post('/api/login', { password: 'another long one' })).status, 429, 'has to wait, even with the right one');
+      const elsewhere = await fetch(`${base}/api/login`, { method: 'POST', headers: { 'x-legion': '1', ...outside('203.0.113.9').headers }, body: JSON.stringify({ password: 'another long one' }) });
+      assert.equal(elsewhere.status, 200, 'somebody guessing does not lock out others');
+      assert.match(elsewhere.headers.get('set-cookie')!, /; Secure$/);
       assert.equal((await fetch(`${base}/api/worker/claim`, { method: 'POST', body: '{}' })).status, 401, 'soldiers use their own tokens');
     } finally { hub.closeAllConnections(); hub.close(); await tidy(); }
   });

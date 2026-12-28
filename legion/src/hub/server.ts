@@ -150,17 +150,25 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
     if (req.method !== 'POST' || req.headers['x-legion'] !== '1') throw new HttpError(403, 'Forbidden');
   }
 
+  /** Who is asking. Behind a web server on this machine, that server says so. */
+  function visitor(req: IncomingMessage): { address: string; forwarded: boolean } {
+    const direct = req.socket.remoteAddress ?? '';
+    const said = String(req.headers['x-forwarded-for'] ?? '').split(',').at(-1)!.trim();
+    return said && isPrivateAddress(direct) ? { address: said, forwarded: true } : { address: direct, forwarded: Boolean(said) };
+  }
+
   const secure = (req: IncomingMessage) => req.headers['x-forwarded-proto'] === 'https';
 
-  /** Without a password the dashboard answers private networks only. */
+  /** Without a password the dashboard answers private networks only, and nobody who comes through a web server. */
   async function viewerMustSignIn(req: IncomingMessage): Promise<boolean> {
     if (await options.auth?.hasPassword()) return !await options.auth!.signedIn(req.headers.cookie);
-    if (isPrivateAddress(req.socket.remoteAddress)) return false;
-    throw new HttpError(403, 'Set a password first, with "legion password" on the General or in the dashboard from its own network');
+    const { address, forwarded } = visitor(req);
+    if (!forwarded && isPrivateAddress(address)) return false;
+    throw new HttpError(403, 'Set a password first: run "legion password" on the General');
   }
 
   async function rightPassword(auth: Auth, password: string, req: IncomingMessage, otherwise: string) {
-    const { ok, wait } = await auth.check(password, req.socket.remoteAddress ?? '');
+    const { ok, wait } = await auth.check(password, visitor(req).address);
     if (ok) return;
     throw wait ? new HttpError(429, `Too many wrong passwords. Try again in ${wait} seconds.`) : new HttpError(403, otherwise);
   }

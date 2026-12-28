@@ -121,15 +121,33 @@ npm ci
 
 If containers have no internet (Docker's firewall rules often block LXD), put `LEGION_UPLINK=<network card>` in front.
 
-## Moving the General to a VPS
+## The General on a VPS
 
-Soldiers on VPSs are enlisted as above. To move the General itself (not tried yet):
+In an LXD container on Ubuntu 24.04, with a domain. The domain's A record must point to the VPS, and its firewall must
+let in ports 80 and 443. On the VPS:
 
-1. Pause the fleet, stop the container, remove its `uplink` device, and copy it with `lxc export` and `lxc import`.
-   The archive holds all data and the SSH key, so treat it as a secret.
-2. The dashboard speaks plain HTTP: never open port 8700 to the internet. Reach it with
-   `ssh -L 8700:127.0.0.1:8700 <vps>` or a private network, put `LEGION_HOST=127.0.0.1` in `/etc/legion/legion.env`,
-   and set a password.
+```bash
+sudo snap install lxd && sudo lxd init --auto
+lxc launch ubuntu:24.04 legion-master -c limits.memory=2GiB -c boot.autostart=true
+lxc config device add legion-master http proxy listen=tcp:0.0.0.0:80 connect=tcp:127.0.0.1:80 proxy_protocol=true
+lxc config device add legion-master https proxy listen=tcp:0.0.0.0:443 connect=tcp:127.0.0.1:443 proxy_protocol=true
+lxc exec legion-master -- bash
+```
+
+Then in the container. The same two lines update it later; data and settings stay.
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/mughal41/google_map_extractor_plugin/headless-fleet/legion/deploy/install-master.sh
+LEGION_TZ=Asia/Karachi bash install-master.sh legion.example.com
+legion password
+```
+
+Until there is a password the domain refuses everybody. Without a domain, leave it out and reach the dashboard with
+`ssh -L 8700:127.0.0.1:8700 <vps>`.
+
+To take over the data of another General: make a backup there and pause its fleet, then here `legion backup connect`,
+`systemctl stop legion-hub`, `legion restore`, `systemctl start legion-hub`. Never let two Generals run the same
+queue. Soldiers have to be enlisted again, because the new General has its own SSH key.
 
 ## Development
 
