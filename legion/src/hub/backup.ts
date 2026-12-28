@@ -21,6 +21,9 @@ const run = promisify(execFile);
 /** Minutes after midnight, so the last searches of the day are in. */
 const START_AFTER_MINUTES = 20;
 const RETRY_MS = 3600_000;
+/** Run in the same transaction as the restore. */
+const DROP_TABLES = `set client_min_messages = warning; do $$ declare t record; begin
+  for t in select tablename from pg_tables where schemaname = 'public' loop execute format('drop table if exists public.%I cascade', t.tablename); end loop; end $$`;
 
 /** What the dashboard and the alerts know. `lastDay` is the last whole day whose places are saved. */
 export interface BackupState {
@@ -156,8 +159,11 @@ export class Backups {
     try {
       const dump = join(work, 'legion.dump');
       await b2.download(chosen.name, dump);
+      const script = join(work, 'legion.sql');
+      await run('pg_restore', ['--no-owner', `--file=${script}`, dump], { timeout: 60 * 60_000 });
+      // Our own tables go first, not the ones the backup names: a General that began as an older version calls some constraints differently.
       // All or nothing: if anything fails, the database stays as it was.
-      await run('pg_restore', ['--clean', '--if-exists', '--no-owner', '--single-transaction', '--exit-on-error', `--dbname=${this.#url}`, dump], { timeout: 60 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+      await run('psql', ['--no-psqlrc', '--quiet', '--single-transaction', '--set=ON_ERROR_STOP=1', `--dbname=${this.#url}`, `--command=${DROP_TABLES}`, `--file=${script}`], { timeout: 60 * 60_000, maxBuffer: 16 * 1024 * 1024 });
     } finally { await rm(work, { recursive: true, force: true }); }
     return chosen.name;
   }

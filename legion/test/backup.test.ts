@@ -143,6 +143,35 @@ describe('password and backups', { skip: url ? false : 'LEGION_TEST_DATABASE_URL
     } finally { await tidy(); }
   });
 
+  test('restores a General whose constraints have other names, and changes nothing when it fails', async () => {
+    const restore = async () => {
+      await pool.end();
+      pool = createPool(url!);
+      return new Backups(pool, url!, state, address(b2.server)).restore();
+    };
+    const ids = async () => (await sql('select place_id from places')).rows.map((r) => r.place_id);
+    try {
+      await add('one', 'PK', '2026-12-27', ['hospitals']);
+      await backups.connect('id', SECRET, '');
+      await sql('alter table jobs rename constraint jobs_worker_fkey to jobs_worker_fkey1');
+      // The restore fails on this one for as long as it is here too, after the tables are gone.
+      await sql('create schema in_the_way');
+      await backups.run();
+      await sql('alter table jobs rename constraint jobs_worker_fkey1 to jobs_worker_fkey');
+      await sql('delete from places');
+      await add('two', 'PK', '2026-12-27', ['hospitals']);
+      await assert.rejects(restore(), /in_the_way/);
+      assert.deepEqual(await ids(), ['two']);
+      await sql('drop schema in_the_way');
+      await restore();
+      assert.deepEqual(await ids(), ['one']);
+      await migrate(pool);
+    } finally {
+      await sql('drop schema if exists in_the_way');
+      await tidy();
+    }
+  });
+
   test('refuses a wrong key, a public bucket and a key that cannot write', async () => {
     try {
       await assert.rejects(backups.connect('id', 'wrong', ''), /does not accept this key/);
