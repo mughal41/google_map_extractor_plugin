@@ -84,7 +84,7 @@ const controlSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('vps-check'), target: targetSchema }),
   z.object({ action: z.literal('vps-setup'), name: nameSchema, target: targetSchema, hostKey: z.string().max(2000) }),
   z.object({ action: z.literal('vps-repair'), name: z.string() }),
-  z.object({ action: z.literal('worker-remove'), name: z.string() }),
+  z.object({ action: z.literal('worker-remove'), name: z.string(), anyway: z.boolean().default(false) }),
   z.object({ action: z.literal('alert-ack'), id: z.number().int() }),
   z.object({ action: z.literal('notify'), url: z.url({ protocol: /^https?$/ }).nullable() }),
   z.object({ action: z.literal('notify-test') }),
@@ -254,8 +254,8 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
         return json(res, 200, removed);
       }
       case 'worker-remove': {
-        const result = await (options.links ? options.links.remove(command.name) : store.removeWorker(command.name).then((removed) => ({ removed, cleaned: false })));
-        if (!result.removed) throw new HttpError(409, `${command.name} is not in the fleet`);
+        const result = await (options.links ? options.links.remove(command.name, command.anyway) : store.removeWorker(command.name).then((removed) => ({ removed, cleaned: false, problem: undefined })));
+        if (!result.removed && !result.problem) throw new HttpError(409, `${command.name} is not in the fleet`);
         return json(res, 200, result);
       }
       case 'password': {

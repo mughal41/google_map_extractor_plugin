@@ -1,4 +1,4 @@
-import { explain, targetSchema } from '../src/hub/links.ts';
+import { cleanByHand, explain, targetSchema } from '../src/hub/links.ts';
 import { dailyCapacity, isOpen, secondsUntilOpen } from '../src/plan/schedule.ts';
 import { CALL_SIGNS, nextCallSign, rankOf } from '../src/plan/soldiers.ts';
 import assert from 'node:assert/strict';
@@ -128,7 +128,15 @@ test('call signs are unique, and ranks grow with searches', () => {
 test('an SSH refusal is explained, and odd addresses are refused', () => {
   assert.match(explain('root@1.2.3.4: Permission denied (publickey).'), /command from step 2/);
   for (const address of ['-oProxyCommand=x', 'a b', '', '1.2.3', 'x;reboot']) assert.equal(targetSchema.safeParse({ address }).success, false, address);
+  assert.deepEqual(targetSchema.parse({ address: '203.0.113.7' }), { address: '203.0.113.7', port: 22, user: 'root', container: true });
   for (const address of ['203.0.113.7', 'vps1.example.com', '2001:db8::1']) assert.equal(targetSchema.safeParse({ address }).success, true, address);
+});
+
+test('the cleaning to paste by hand suits how the worker was installed', () => {
+  assert.match(cleanByHand({ container: true }), /^sudo \/snap\/bin\/lxc delete --force legion-worker\n/);
+  const direct = cleanByHand({});
+  assert.doesNotMatch(direct, /lxc/);
+  assert.equal(direct.split("'").length, 5, 'a quote inside the script would end it early');
 });
 
 test('advice names the soldier that needs help, and why', () => {

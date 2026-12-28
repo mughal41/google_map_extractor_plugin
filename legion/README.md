@@ -54,8 +54,20 @@ legion vps remove Falcon
 
 Compare the SSH fingerprint shown with the one printed on the VPS before going on. The soldier reaches the General
 through an SSH tunnel that the General opens, so nothing has to be opened to the internet. The General's key has admin
-access to every linked VPS: protect the General accordingly. A VPS in Europe may be shown Google's consent page; this
-has not been tried.
+access to every linked VPS: protect the General accordingly. In Europe Google shows a cookie page first: the soldier
+clicks **Reject all** and goes on, and is paused if that fails.
+
+Each soldier lives in an LXD container called `legion-worker`, apart from everything else on its VPS. The check looks for
+LXD first: if it is there it is used and other containers are not touched, otherwise the setup installs it. Legion only
+touches a container it marked as its own (`user.legion=worker`). `--direct`, or **Straight on the VPS** on the dashboard,
+does without one. Removing a soldier also deletes its container, or all that was put straight on the VPS.
+
+```bash
+sudo /snap/bin/lxc exec legion-worker -- journalctl -u legion-worker -f     # what it is doing, on its VPS
+```
+
+If Docker runs on the same VPS, it may keep containers off the internet. The setup then says which two rules let them
+through; they are gone after a restart, unless a service that runs after Docker adds them again.
 
 ## What is saved
 

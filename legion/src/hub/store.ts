@@ -28,7 +28,9 @@ export const RULES = {
 
 export interface Worker { name: string; egress_key: string; paused: boolean; schedule: Schedule | null; focus: string | null; cluster: string | null; categories: string[] | null }
 /** How the master reaches a VPS over SSH. */
-export interface Link { address: string; port: number; user: string; hostKey: string }
+export interface Link { address: string; port: number; user: string; hostKey: string;
+  /** In an LXD container of its own. Links from before there were containers do not say. */
+  container?: boolean }
 type Level = 'info' | 'warning' | 'critical';
 export interface CategoryRow { id: string; query: string; tier: number; position: number; enabled: boolean }
 

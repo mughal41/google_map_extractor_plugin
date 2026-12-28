@@ -1,4 +1,4 @@
-import { $, act, ago, api, avatar, bar, button, chip, disk, el, fill, icon, LEVELS, list, memory, morph, number, openDialog, pager, panel, percent, plural, segments, span, stat, state, stream, strip, swap, tip, tone, workerState } from './dom.js';
+import { $, act, ago, api, avatar, bar, button, chip, disk, el, fill, icon, LEVELS, list, memory, morph, number, openDialog, pager, panel, percent, plural, segments, span, stat, state, stream, strip, swap, tip, toast, tone, workerState } from './dom.js';
 import { picker, slider, tick } from './controls.js';
 import { showSoldier } from './data.js';
 import { copyButton, enlist, repair } from './link.js';
@@ -45,7 +45,8 @@ function card(w, s) {
     el('div', { className: 'soldier-top' }, chip(TONES[kind], FILTERS[kind]), button(icon('more'), () => details(w.name), { className: 'bare', 'aria-label': `More about ${w.name}` })),
     portrait(w, s), el('h2', {}, w.name), el('p', { className: 'sub' }, `${w.rank}, ${w.advice.title}`), el('p', { className: 'sub ip' }, el('strong', {}, ipOf(w, s)), el('br', {}), sameIp(w, s)),
     el('dl', {}, el('div', {}, el('dt', { className: 'sub' }, 'Location'), el('dd', {}, placeOf(w))), el('div', {}, el('dt', { className: 'sub' }, 'Today'), el('dd', {}, plural(w.searchesToday, 'search', 'searches'))), el('div', { className: 'whole' }, el('dt', { className: 'sub' }, 'Plan'), el('dd', {}, planText(w, s)))),
-    el('div', { className: 'pair' }, button([icon('calendar'), 'Plan'], () => soldierPlan(w.name), { 'aria-label': `Plan for ${w.name}` }), pauseButton(w)));
+    el('div', { className: 'pair' }, button([icon('calendar'), 'Plan'], () => soldierPlan(w.name), { 'aria-label': `Plan for ${w.name}` }), pauseButton(w)),
+    button([icon('trash'), 'Remove'], () => dismiss(w.name), { className: 'quiet dismiss', 'aria-label': `Remove ${w.name}` }));
 }
 
 function table(shown, s) {
@@ -77,24 +78,58 @@ const meter = (label, value, levels, exists = true) => el('div', { className: 'm
 const meters = (h) => el('div', { className: 'meters' }, meter('Memory', memory(h), LEVELS.memory), meter('Swap', swap(h), LEVELS.swap, h.swapTotalMb > 0), meter('Disk', disk(h), LEVELS.disk));
 const facts = (rows) => el('dl', { className: 'facts' }, rows.filter(Boolean).map(([name, value]) => el('div', {}, el('dt', { className: 'sub' }, name), el('dd', {}, value))));
 
-function details(name, removing = false) {
+/** What removing takes off the VPS, what it leaves, and what to do when the VPS does not answer. */
+function dismiss(name) {
+  let state = 'ask';
+  let problem = '';
+  let byHand = '';
+  const w = latest.workers.find((x) => x.name === name);
+  if (!w) return;
+  const line = (picture, title, text) => el('li', { data: { key: title } }, el('span', { className: 'tile' }, icon(picture)), el('div', { className: 'who wrap' }, el('strong', {}, title), el('span', { className: 'sub' }, text)));
+  const parts = w.link?.container ? 'The container legion-worker, with everything in it' : 'Its service, its program and browser, its settings and its user, all called legion';
+  const run = async (anyway) => {
+    state = 'busy'; show();
+    const answer = await act({ action: 'worker-remove', name, anyway });
+    if (answer && answer.removed) {
+      $('dialog').close();
+      return toast(answer.cleaned ? `${name} left the fleet, and its VPS is clean` : `${name} left the fleet`);
+    }
+    byHand = answer?.byHand ?? '';
+    problem = answer ? answer.problem : 'The General could not do it. Try again.';
+    state = 'failed'; show();
+  };
+  const show = () => openDialog({
+    icon: 'trash', title: `Remove ${name}`, sub: w.link ? 'Takes it out of the fleet and cleans its VPS' : 'Takes it out of the fleet',
+    body: state === 'failed' ? [strip(el('strong', {}, `${name} was not removed. `), problem), el('p', {}, 'The VPS has to be on, so that Legion can clean it. Turn it on and try again.'),
+      el('p', { className: 'sub' }, 'If you no longer have this VPS, remove the soldier anyway. If you still have it, first run this there, as the user the General logged in with. It deletes only Legion:'), byHand && el('pre', {}, byHand), byHand && copyButton(byHand),
+      button('Remove anyway', () => run(true))]
+      : [el('ul', { className: 'rows' },
+        w.link ? line('trash', 'Deleted from the VPS', `${parts}. The General also gives up its access`) : line('info', 'Left on its machine', 'The General did not set it up, so stop its service there yourself'),
+        w.link && line('shield', 'Not touched', w.link.container ? 'Your other containers, projects and files, and LXC itself' : 'Your other projects, files and containers'),
+        line('data', 'Kept', `The ${plural(w.added, 'place')} it found. Its unfinished search goes to another soldier`)),
+      strip('This cannot be undone, but you can enlist the VPS again at any time.')],
+    cancel: 'Keep it',
+    action: button(state === 'busy' ? (w.link ? 'Cleaning the VPS…' : 'Removing…') : state === 'failed' ? 'Try again' : w.link ? 'Remove and clean up' : `Remove ${name}`, () => run(false), { className: `danger${state === 'busy' ? ' working' : ''}`, disabled: state === 'busy' }),
+  });
+  show();
+}
+
+function details(name) {
   const s = latest;
   const w = s.workers.find((x) => x.name === name);
   if (!w) return;
   const egress = s.egress.find((e) => e.key === w.egress);
   openDialog({
     icon: 'fleet', title: w.name, sub: `${w.rank}, ${workerState(w, s.paused)[1].toLowerCase()}`,
-    body: removing ? [el('p', {}, `${w.name} leaves the fleet and its unfinished search goes to another soldier. This cannot be undone, but you can enlist the VPS again. The ${plural(w.added, 'place')} it found stay.`),
-      strip(w.link ? 'Legion is also switched off on its VPS, and the General gives up its access there.' : 'It was not linked by the General, so stop its service on that machine yourself.')]
-      : [strip(el('strong', {}, `${w.name} ${w.advice.title}. `), `${w.advice.detail} ${w.advice.todo}`), w.online && w.host ? meters(w.host) : strip(`Last seen ${ago(w.lastSeen, s.now)}`),
+    body: [strip(el('strong', {}, `${w.name} ${w.advice.title}. `), `${w.advice.detail} ${w.advice.todo}`), w.online && w.host ? meters(w.host) : strip(`Last seen ${ago(w.lastSeen, s.now)}`),
         facts([['Found', plural(w.added, 'new place')], ['Searches', number(w.searches)], ['Public IP', `${ipOf(w, s)}, ${placeOf(w)}`], ['Shares that IP with', list(comrades(w, s)) || 'Nobody'],
           ['Daily limit', egress ? `${number(egress.used)} of ${number(egress.limit)} used` : 'None'], ['Plan', planText(w, s)], ['Hours', hoursText(w.schedule ?? s.schedule)], ['Memory cleaned', ago(w.host?.lastCleanupAt, s.now)],
+          w.link && ['Lives', w.link.container ? 'In its own container' : 'Straight on the VPS'],
           ['Link', w.link ? `${w.link.user}@${w.link.address}, ${w.tunnel?.up ? 'tunnel open' : w.tunnel?.error ?? 'connecting'}` : 'Set up by hand']]),
         button([icon('data'), 'See everything it collected'], () => { $('dialog').close(); showSoldier(w.name); }),
         el('div', { className: 'pair' }, button([icon('refresh'), 'Restart'], () => restart(w), { disabled: !w.online || w.restarting }), button([icon('tool'), 'Repair or update'], () => repair(w), { disabled: !w.link }))],
-    cancel: removing ? 'Keep it' : 'Remove from fleet', onCancel: removing ? () => details(name) : () => details(name, true),
-    action: removing ? button(`Remove ${w.name}`, async () => { if (await act({ action: 'worker-remove', name }, `${name} left the fleet`)) $('dialog').close(); }, { className: 'danger' })
-      : button([icon('calendar'), 'See its plan'], () => soldierPlan(w.name), { className: 'primary' }),
+    cancel: 'Remove from fleet', onCancel: () => dismiss(name),
+    action: button([icon('calendar'), 'See its plan'], () => soldierPlan(w.name), { className: 'primary' }),
   });
 }
 

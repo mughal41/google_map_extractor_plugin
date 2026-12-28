@@ -19,15 +19,17 @@ import type { Link, Store } from './store.ts';
 const TUNNEL_PORT = 8700;
 const HOST_ALIAS = 'legion-vps';
 const APP_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-/** Google shows a cookie consent page to visitors from here, which stops a worker. */
+/** Google shows visitors from here a cookie page first. */
 const CONSENT_COUNTRIES = new Set('AT BE BG CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(' '));
 
 export const targetSchema = z.object({
   address: z.string().trim().max(253).refine((a) => isIP(a) > 0 || /^(?=.*[a-z])[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(a), 'Use an IP address such as 203.0.113.7, or a host name'),
   port: z.number().int().min(1).max(65535).default(22),
   user: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/, 'Use a Linux user name, such as root').default('root'),
+  /** Whether the worker gets a container of its own on the VPS, or runs straight on it. */
+  container: z.boolean().default(true),
 });
-export type Target = z.infer<typeof targetSchema>;
+export type Target = Omit<z.infer<typeof targetSchema>, 'container'> & { container?: boolean };
 
 export interface Step { id: string; label: string; state: 'waiting' | 'running' | 'ok' | 'warning' | 'failed'; detail: string }
 export interface Task { id: string; kind: 'check' | 'setup'; name: string | null; state: 'running' | 'ok' | 'failed'; steps: Step[]; log: string[]; found: Found | null }
@@ -39,6 +41,9 @@ export interface Found { fingerprint: string; hostKey: string; os: string; memor
 class StepError extends Error {}
 
 const CHECK_STEPS: [string, string][] = [['reach', 'Can be reached'], ['login', 'Lets the General in'], ['admin', 'Has admin rights'], ['system', 'System is supported'], ['size', 'Memory and disk'], ['internet', 'Reaches Google']];
+const LXC_STEP: [string, string] = ['lxc', 'Can hold a container'];
+const CONTAINER_STEP: [string, string] = ['container', 'Make its container'];
+const checkSteps = (target: Target) => (target.container ? [...CHECK_STEPS, LXC_STEP] : CHECK_STEPS);
 const SETUP_STEPS: [string, string][] = [['prepare', 'Prepare the system'], ['node', 'Install Node.js'], ['code', 'Copy Legion'], ['browser', 'Install the headless browser'], ['test', 'Test the browser'], ['join', 'Report for duty']];
 
 const PROBE = String.raw`
@@ -99,8 +104,75 @@ echo "Started the worker service"`;
 const FREE_PORT = String.raw`
 for pid in $(ss -Hltnp "sport = :${TUNNEL_PORT}" 2>/dev/null | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u); do case "$(cat /proc/$pid/comm)" in sshd*) kill "$pid";; esac; done; true`;
 
+/** Takes away all that the setup put straight on a VPS. The General itself may live there too; then only the worker goes. */
 const RETIRE = String.raw`
-systemctl disable --now legion-worker 2>/dev/null; rm -f /etc/systemd/system/legion-worker.service /etc/legion/legion.env; systemctl daemon-reload; true`;
+systemctl disable --now legion-worker 2>/dev/null; rm -f /etc/systemd/system/legion-worker.service; systemctl daemon-reload
+if [ ! -e /etc/systemd/system/legion-hub.service ]; then
+  rm -rf /opt/legion /etc/legion /var/lib/legion /opt/browsers/chromium* /opt/browsers/ffmpeg* /opt/browsers/.links; rmdir /opt/browsers 2>/dev/null
+  if [ -e /etc/apparmor.d/legion-browser ]; then apparmor_parser -R /etc/apparmor.d/legion-browser; rm -f /etc/apparmor.d/legion-browser; fi
+  [ -e /usr/local/bin/npm ] || rm -f /usr/local/bin/node
+  userdel -r legion 2>/dev/null
+fi; true`;
+
+/**
+ * A worker's own LXD container. The user.legion mark says that Legion made it; a container without it is never touched.
+ * These scripts arrive on standard input, which lxc and snap would read too, so each runs as a function without any.
+ */
+const CONTAINER = 'legion-worker';
+// Ubuntu has a stand-in called lxc that installs LXD as soon as it is called, so finding that name proves nothing.
+const HAS_LXD = String.raw`
+PATH="/snap/bin:$PATH"; export PATH
+has_lxd() { [ -x /snap/bin/lxc ] || [ -S /var/lib/lxd/unix.socket ]; }
+mark() { lxc config get ${CONTAINER} user.legion 2>/dev/null; }`;
+
+const LXD_PROBE = `${HAS_LXD}
+main() {
+  systemd-detect-virt -c 2>/dev/null | grep -v none | sed 's/^/inside=/'
+  has_lxd || { command -v lxc-ls >/dev/null && echo classic=1; return 0; }
+  if ! timeout 60 lxc query /1.0 >/dev/null 2>&1; then echo lxd=broken; return 0; fi
+  echo "lxd=$(lxc version 2>/dev/null | awk '/^Server version/{print $3}')"
+  echo "others=$(lxc list -c n -f csv | grep -cvx ${CONTAINER})"
+  if lxc info ${CONTAINER} >/dev/null 2>&1; then [ "$(mark)" = worker ] && echo own=1 || echo taken=1; fi
+}
+main </dev/null; true`;
+
+const MAKE_CONTAINER = `set -eu; export DEBIAN_FRONTEND=noninteractive
+${HAS_LXD}
+main() {
+  if has_lxd; then echo "LXD is already here"; else
+    echo "Installing LXD, which runs the container"
+    command -v snap >/dev/null || { apt-get -o DPkg::Lock::Timeout=300 -qq update; apt-get -o DPkg::Lock::Timeout=300 -qq install -y snapd >/dev/null; }
+    systemctl enable -q --now snapd.socket; snap wait system seed.loaded
+    # Debian's own snapd is too old for today's LXD until it has fetched its newer self.
+    snap install lxd 2>/dev/null || { echo "Updating snap first"; snap install snapd; sleep 5; snap wait system seed.loaded; snap install lxd; }
+  fi
+  lxd waitready --timeout=120
+  if [ -z "$(lxc storage list -f csv 2>/dev/null)" ]; then echo "Setting LXD up for the first time"; lxd init --auto --storage-backend=dir; fi
+  if lxc info ${CONTAINER} >/dev/null 2>&1; then
+    [ "$(mark)" = worker ] || { echo "There is already a container called ${CONTAINER} that Legion did not make. Rename it first." >&2; exit 1; }
+    echo "Using the container ${CONTAINER} again"; lxc start ${CONTAINER} 2>/dev/null || true
+  else
+    echo "Downloading Ubuntu 24.04 and making the container ${CONTAINER}"
+    lxc launch -q ubuntu:24.04 ${CONTAINER} -c user.legion=worker -c boot.autostart=true
+  fi
+  # Inside the container, this port leads to the General's tunnel, which ends on the VPS.
+  lxc config device get ${CONTAINER} general listen >/dev/null 2>&1 || lxc config device add ${CONTAINER} general proxy bind=instance listen=tcp:127.0.0.1:${TUNNEL_PORT} connect=tcp:127.0.0.1:${TUNNEL_PORT}
+  echo "Waiting for the container to start"
+  timeout 180 lxc exec ${CONTAINER} -T -- cloud-init status --wait >/dev/null 2>&1 || true
+  for i in 1 2 3 4 5 6; do lxc exec ${CONTAINER} -T -- curl -4fsS -m 8 -o /dev/null https://www.google.com/generate_204 2>/dev/null && { echo "The container has internet"; return 0; }; sleep 2; done
+  if iptables -S DOCKER-USER >/dev/null 2>&1; then echo "Docker on this VPS keeps the container off the internet. Run this there, then try again: sudo iptables -I DOCKER-USER -i lxdbr0 -j ACCEPT && sudo iptables -I DOCKER-USER -o lxdbr0 -j ACCEPT" >&2
+  else echo "The container has no internet. A firewall on this VPS, such as ufw, may be blocking the network lxdbr0." >&2; fi
+  exit 1
+}
+main </dev/null`;
+
+const DELETE_CONTAINER = `${HAS_LXD}
+main() { if [ "$(mark)" = worker ]; then lxc delete --force ${CONTAINER}; fi; }
+main </dev/null`;
+
+/** The same cleaning for a person to paste on a VPS that the General cannot reach. The scripts hold no single quote. */
+export const cleanByHand = (link: { container?: boolean }): string =>
+  `${link.container ? `sudo /snap/bin/lxc delete --force ${CONTAINER}` : `sudo sh -c '${RETIRE.trim()}'`}\nsed -i '/ legion-general$/d' ~/.ssh/authorized_keys`;
 
 const fields = (text: string) => new Map([...text.matchAll(/^(\w+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!.trim()]));
 
@@ -138,28 +210,37 @@ export class Links {
   }
 
   startCheck(target: Target): Task {
-    return this.#start('check', null, CHECK_STEPS, async (task) => { await this.#check(task, target); });
+    return this.#start('check', null, checkSteps(target), async (task) => { await this.#check(task, target); });
   }
 
   /** `hostKey` is the one the person saw during the check. A different one stops the setup. */
   startSetup(name: string, target: Target, hostKey: string): Task {
     const busy = [...this.#tasks.values()].find((t) => t.kind === 'setup' && t.name === name && t.state === 'running');
     if (busy) return busy;
-    return this.#start('setup', name, [...CHECK_STEPS, ...SETUP_STEPS], async (task) => {
+    return this.#start('setup', name, [...checkSteps(target), ...(target.container ? [CONTAINER_STEP] : []), ...SETUP_STEPS], async (task) => {
       const found = await this.#check(task, target, hostKey);
       await this.#setUp(task, name, { ...target, hostKey }, found);
     });
   }
 
-  /** Removes a worker, and Legion's service from its VPS when that still answers. */
-  async remove(name: string): Promise<{ removed: boolean; cleaned: boolean }> {
+  /**
+   * Cleans the VPS and then removes the worker. When the VPS cannot be cleaned the worker stays, because the General would
+   * lose its way back to what is left there, unless `anyway` says so. `problem` tells why.
+   */
+  async remove(name: string, anyway = false): Promise<{ removed: boolean; cleaned: boolean; problem?: string; byHand?: string }> {
     const link = (await this.#store.links()).find((l) => l.name === name)?.link;
     let cleaned = false;
     if (link) {
       this.#stopTunnel(name);
-      const key = (await this.publicKey()).split(' ')[1]!;
-      cleaned = await this.#script(link, await this.#pin(name, link), RETIRE, true)
-        .then(() => this.#script(link, this.#pinFile(name), `sed -i '\\#${key}#d' ~/.ssh/authorized_keys`)).then(() => true, () => false);
+      try {
+        const key = (await this.publicKey()).split(' ')[1]!;
+        const pin = await this.#pin(name, link);
+        await this.#script(link, pin, link.container ? DELETE_CONTAINER : RETIRE, true);
+        await this.#script(link, pin, `sed -i '\\#${key}#d' ~/.ssh/authorized_keys`);
+        cleaned = true;
+      } catch (error) {
+        if (!anyway) { await this.sync(); return { removed: false, cleaned, problem: (error as Error).message, byHand: cleanByHand(link) }; }
+      }
     }
     return { removed: await this.#store.removeWorker(name), cleaned };
   }
@@ -276,8 +357,19 @@ export class Links {
     await this.#step(task, 'internet', async () => {
       if (info.get('notool')) return { warning: 'Not known yet: the VPS has neither curl nor wget. The setup installs curl.' };
       if (info.get('google') !== '1') throw new StepError('It cannot open www.google.com. Check its firewall and DNS.');
-      if (country && CONSENT_COUNTRIES.has(country)) return { warning: `Works, but Google often shows visitors from ${countryName(country)} a cookie consent page. Legion then pauses this soldier. A VPS outside Europe is safer.` };
+      if (country && CONSENT_COUNTRIES.has(country)) return { warning: `Works, but Google often shows visitors from ${countryName(country)} a cookie page first. Legion declines the cookies and goes on. If that fails, it pauses this soldier and tells you.` };
       return ip ? `Public IP ${ip}${country ? `, ${countryName(country)}` : ''}` : 'Google answers';
+    });
+    if (target.container) await this.#step(task, 'lxc', async () => {
+      const lxd = fields(await this.#script(target, pin, LXD_PROBE, true));
+      const others = Number(lxd.get('others') ?? 0);
+      if (lxd.get('taken')) throw new StepError(`It already has a container called ${CONTAINER} that Legion did not make. Rename that one first.`);
+      if (lxd.get('lxd') === 'broken') throw new StepError('LXD is installed, but does not answer. Run "sudo snap restart lxd" on the VPS, then check again.');
+      if (lxd.get('own')) return `LXD ${lxd.get('lxd')} is there, and so is Legion’s container, which is used again`;
+      if (lxd.get('lxd')) return `LXD ${lxd.get('lxd')} is there already. ${others ? `Its ${others === 1 ? 'other container stays' : `${others} other containers stay`} as ${others === 1 ? 'it is' : 'they are'}.` : 'It has no other containers.'}`;
+      if (diskMb < 4500) throw new StepError('LXD is not there yet, and with it Legion needs 4.5 GB of free disk.');
+      if (lxd.get('inside')) return { warning: `LXD is not there yet, and this VPS is itself a container (${lxd.get('inside')}), which often cannot hold another. If the setup fails, choose "Straight on the VPS".` };
+      return `LXD is not there yet${lxd.get('classic') ? ', only the older LXC tools' : ''}. The setup installs it.`;
     });
     const sharesLimitWith = ip ? await this.#sharedWith(ip) : null;
     task.found = { fingerprint, hostKey, os: info.get('osname')?.replaceAll('"', '') ?? '', memoryMb, diskMb, ip, country, sharesLimitWith, comrades: sharesLimitWith ? await this.#store.workersOn(sharesLimitWith) : [] };
@@ -296,7 +388,8 @@ export class Links {
     const pin = await this.#pin(name, link);
     const log = (line: string) => { if (line.trim()) { task.log.push(line.trim().slice(0, 300)); if (task.log.length > 400) task.log.splice(0, 100); } };
     const remote = (script: string, env: Record<string, string> = {}) =>
-      this.#script(link, pin, `${Object.entries(env).map(([k, v]) => `${k}='${v}'`).join('\n')}\n${script}`, true, log);
+      this.#script(link, pin, `${Object.entries(env).map(([k, v]) => `${k}='${v}'`).join('\n')}\n${script}`, true, log, link.container);
+    if (link.container) await this.#step(task, 'container', async () => { await this.#script(link, pin, MAKE_CONTAINER, true, log); return `${CONTAINER}, with Ubuntu 24.04`; });
     await this.#step(task, 'prepare', async () => { await remote(PREPARE); return 'Up to date'; });
     await this.#step(task, 'node', async () => { await remote(NODE, { VERSION: process.version }); return `Node ${process.version}`; });
     await this.#step(task, 'code', async () => { await this.#copyCode(link, pin); return 'Copied over SSH'; });
@@ -311,13 +404,13 @@ export class Links {
         if (await this.#store.isOnline(name)) return `${name} is on duty`;
         await sleep(2000);
       }
-      throw new StepError(`Installed, but ${name} has not reported in. ${this.tunnel(name)?.error ?? 'Run "journalctl -u legion-worker" on the VPS to see why.'}`);
+      throw new StepError(`Installed, but ${name} has not reported in. ${this.tunnel(name)?.error ?? `Run "sudo ${link.container ? `/snap/bin/lxc exec ${CONTAINER} -- ` : ''}journalctl -u legion-worker" on the VPS to see why.`}`);
     });
   }
 
   async #copyCode(link: Link, pin: string): Promise<void> {
     const tar = spawn('tar', ['-cz', '--exclude=./public', '--exclude=./test', '--exclude=./src/hub', '--exclude=./src/plan/places.json.gz', '--exclude=./node_modules/typescript', '--exclude=./node_modules/@typescript', '--exclude=./node_modules/@types', '--exclude=./node_modules/pg*', '.'], { cwd: APP_ROOT, stdio: ['ignore', 'pipe', 'ignore'] });
-    const command = link.user === 'root' ? UNPACK : `sudo -n sh -c '${UNPACK}'`;
+    const command = asAdmin(link, link.container ? inContainer(`sh -c "${UNPACK}"`) : UNPACK);
     const child = spawn('ssh', [...this.#sshArgs(link, pin), command], { stdio: ['pipe', 'ignore', 'pipe'] });
     tar.stdout.pipe(child.stdin);
     child.stdin.on('error', () => undefined);
@@ -325,8 +418,8 @@ export class Links {
   }
 
   /** Runs a shell script on the VPS, sent on standard input so that nothing in it needs quoting. */
-  async #script(target: Target, pin: string, script: string, admin = false, onLine?: (line: string) => void): Promise<string> {
-    const child = spawn('ssh', [...this.#sshArgs(target, pin), admin && target.user !== 'root' ? 'sudo -n sh -s' : 'sh -s'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  async #script(target: Target, pin: string, script: string, admin = false, onLine?: (line: string) => void, inside = false): Promise<string> {
+    const child = spawn('ssh', [...this.#sshArgs(target, pin), inside ? asAdmin(target, inContainer('sh -s')) : admin && target.user !== 'root' ? 'sudo -n sh -s' : 'sh -s'], { stdio: ['pipe', 'pipe', 'pipe'] });
     let output = '';
     createInterface({ input: child.stdout }).on('line', (line) => { output += `${line}\n`; onLine?.(line); });
     child.stdin.on('error', () => undefined);
@@ -364,6 +457,10 @@ export class Links {
     return output;
   }
 }
+
+/** Neither may contain a single quote. */
+const asAdmin = (target: Target, command: string) => (target.user === 'root' ? command : `sudo -n sh -c '${command}'`);
+const inContainer = (command: string) => `PATH="/snap/bin:$PATH" lxc exec ${CONTAINER} -T -- ${command}`;
 
 const sameKey = (a: string, b: string) => a.trim() === b.trim();
 const countryName = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code; } catch { return code; } };

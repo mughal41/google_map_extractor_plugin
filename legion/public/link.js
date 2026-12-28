@@ -26,8 +26,8 @@ const steps = (task) => el('ul', { className: 'checks' }, task.steps.map((s) => 
 export async function enlist() {
   const mine = ++run;
   const [status, { command }] = await Promise.all([api('/api/status'), api('/api/link')]);
-  const form = { step: 0, name: status.nextCallSign, address: '', user: 'root', port: 22, where: 'pc', error: '', task: null };
-  const target = () => ({ address: form.address.trim(), user: form.user.trim(), port: Number(form.port) });
+  const form = { step: 0, name: status.nextCallSign, address: '', user: 'root', port: 22, container: true, where: 'pc', error: '', task: null };
+  const target = () => ({ address: form.address.trim(), user: form.user.trim(), port: Number(form.port), container: form.container });
   const login = () => `ssh ${form.port === 22 ? '' : `-p ${form.port} `}${form.user}@${form.address.trim()}`;
   const input = (id, label, key, props = {}) => el('div', { className: 'field' }, el('label', { htmlFor: id }, label), el('input', { id, value: form[key], autocomplete: 'off', spellcheck: false, oninput: (e) => { form[key] = key === 'port' ? Number(e.target.value) : e.target.value; }, ...props }));
   const problem = () => (!/^[\w.:-]+$/.test(form.address.trim()) ? 'Enter the IP address or host name of the VPS, such as 203.0.113.7.'
@@ -58,8 +58,10 @@ export async function enlist() {
       sub: 'Any VPS with Ubuntu or Debian, in any region',
       body: [el('form', { id: 'enlist', noValidate: true, onsubmit: (e) => { e.preventDefault(); form.error = problem(); if (form.error) show(); else go(1); } },
         el('div', { className: 'pair' }, input('vps-address', 'IP address or host name', 'address', { placeholder: '203.0.113.7' }), input('vps-name', 'Call sign', 'name', { maxLength: 40 })),
-        el('div', { className: 'pair' }, input('vps-user', 'SSH user', 'user', { maxLength: 32 }), input('vps-port', 'SSH port', 'port', { inputMode: 'numeric', maxLength: 5 }))),
-      strip('Your provider shows the address after you create the VPS. Take at least 1 GB of memory, and a region outside Europe, where Google shows a cookie page.')],
+        el('div', { className: 'pair' }, input('vps-user', 'SSH user', 'user', { maxLength: 32 }), input('vps-port', 'SSH port', 'port', { inputMode: 'numeric', maxLength: 5 })),
+        segments('Where the soldier lives', [[true, 'In its own container (LXC)'], [false, 'Straight on the VPS']], form.container, (on) => { form.container = on; show(); }),
+        el('p', { className: 'sub' }, form.container ? 'Keeps Legion apart from everything else on the VPS. If LXC is already there it is used, and your other containers are not touched. If not, Legion installs it.' : 'Uses a little less memory. Good for a small VPS that does nothing else.')),
+      strip('Your provider shows the address after you create the VPS. Take at least 1 GB of memory. Any region works; in Europe, Legion declines Google’s cookies first.')],
       action: el('button', { type: 'submit', className: 'primary', form: 'enlist' }, 'Next'),
     }),
     () => ({
@@ -68,7 +70,7 @@ export async function enlist() {
         form.where === 'cli' ? el('ol', { className: 'steps', data: { key: 'cli' } },
           el('li', {}, 'Open a shell on the General. On this PC:', el('pre', {}, 'lxc exec legion-general -- bash')),
           el('li', {}, 'Print the key command, and run what it prints on the VPS:', el('pre', {}, 'legion vps key')),
-          el('li', {}, 'Check, install and add it in one go:', el('pre', {}, `legion vps add ${form.name} ${form.address}${form.user === 'root' ? '' : ` --user ${form.user}`}${form.port === 22 ? '' : ` --port ${form.port}`}`)))
+          el('li', {}, 'Check, install and add it in one go:', el('pre', {}, `legion vps add ${form.name} ${form.address}${form.user === 'root' ? '' : ` --user ${form.user}`}${form.port === 22 ? '' : ` --port ${form.port}`}${form.container ? '' : ' --direct'}`)))
           : el('ol', { className: 'steps', data: { key: form.where } },
             form.where === 'pc' ? el('li', {}, 'Open a terminal and log in to the VPS:', el('pre', {}, login()), copyButton(login())) : el('li', {}, `Open the VPS on your provider's website, start its web console, and log in as ${form.user}.`),
             el('li', {}, 'Paste this there and press Enter:', el('pre', {}, command), copyButton(command)),
@@ -103,10 +105,12 @@ function setupView(name, task, again) {
   const ok = task?.kind === 'setup' && task.state === 'ok';
   const failed = task?.kind === 'setup' && task.state === 'failed';
   const step = task?.steps.find((s) => s.state === 'running' || s.state === 'failed');
+  // The checks that come first were on the step before.
+  const own = task?.steps.slice(task.steps.findIndex((s) => s.id === 'container' || s.id === 'prepare'));
   return {
     sub: ok ? `${name} takes orders by itself from now on` : 'The General installs everything. You can close this; it goes on.',
     body: ok ? el('div', { className: 'welcome dots', data: { key: 'welcome' } }, el('span', { className: 'corner' }, 'New'), el('span', { className: 'tile solid' }, icon('star')), el('strong', {}, `${name} is on duty`), el('span', {}, 'Its card is on the Soldiers page.'))
-      : [task?.kind === 'setup' && steps({ steps: task.steps.slice(-6) }), failed && !task.steps.slice(-6).includes(step) && strip(step?.detail ?? 'The setup stopped.'), stream(task?.kind === 'setup' ? task.log : ['Calling the VPS'], 'Setup log')],
+      : [task?.kind === 'setup' && steps({ steps: own }), failed && !own.includes(step) && strip(step?.detail ?? 'The setup stopped.'), stream(task?.kind === 'setup' ? task.log : ['Calling the VPS'], 'Setup log')],
     cancel: 'Close',
     action: ok ? button('Give it a plan', async () => { const { choosePlan } = await import('./plan.js'); dispatchEvent(new Event('legion-changed')); choosePlan([name]); }, { className: 'primary' })
       : button(failed ? 'Try again' : 'Installing…', again, { className: `primary${failed ? '' : ' working'}`, disabled: !failed }),

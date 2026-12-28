@@ -8,9 +8,11 @@ On the master:
   hub                                           run the hub and dashboard
   vps key                                       print the command that lets the General into a VPS
   vps check <address> [--user root] [--port 22] can it be reached and used?
-  vps add [name] <address> [--user] [--port]    check it, install everything and add it to the fleet
+  vps add [name] <address> [--user] [--port]    check it, install everything and add it to the fleet, in an
+                                                LXD container of its own; --direct: straight on the VPS
   vps repair <name>                             install again, which also updates it
-  vps remove <name>
+  vps remove <name>                             delete Legion from the VPS and take it out of the fleet; other
+                                                programs there are not touched; --anyway: also if it is gone
   worker-add <name> --egress <ip-name>          only register a worker, and print its token
   prioritize <country> [town]                   collect this next
   status                                        one-screen summary
@@ -40,7 +42,7 @@ const { positionals: [command, ...args], values } = parseArgs({
   allowPositionals: true,
   options: {
     egress: { type: 'string' }, country: { type: 'string' }, category: { type: 'string' }, day: { type: 'string' }, soldier: { type: 'string' },
-    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false },
+    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false }, direct: { type: 'boolean', default: false }, anyway: { type: 'boolean', default: false },
   },
 });
 
@@ -96,7 +98,7 @@ async function vps(store: Store): Promise<void> {
   const links = new Linker(store, stateDir, Number(process.env.LEGION_PORT ?? 8700) + 1);
   const [action, ...rest] = args;
   const target = (address: string | undefined) => {
-    const parsed = targetSchema.safeParse({ address: address ?? '', port: Number(values.port), user: values.user });
+    const parsed = targetSchema.safeParse({ address: address ?? '', port: Number(values.port), user: values.user, container: !values.direct });
     if (!parsed.success) throw new Error(parsed.error.issues[0]!.message);
     return parsed.data;
   };
@@ -134,9 +136,11 @@ async function vps(store: Store): Promise<void> {
       return installed(rest[0]!, links.startSetup(rest[0]!, link, link.hostKey));
     }
     case 'remove': {
-      const { removed, cleaned } = await links.remove(rest[0] ?? '');
+      links.sync = async () => undefined;
+      const { removed, cleaned, problem } = await links.remove(rest[0] ?? '', values.anyway);
+      if (problem) throw new Error(`${problem}\nNothing was removed, because Legion could not be cleaned off the VPS. Turn the VPS on and try again, or add --anyway if it is gone for good.`);
       if (!removed) throw new Error(`No soldier "${rest[0] ?? ''}"`);
-      console.log(cleaned ? 'Removed, and Legion was stopped on the VPS.' : 'Removed from the fleet. The VPS did not answer, so stop Legion there yourself: systemctl disable --now legion-worker');
+      console.log(cleaned ? 'Removed, and Legion was deleted from the VPS.' : 'Removed from the fleet. The VPS did not answer, so stop Legion there yourself: systemctl disable --now legion-worker');
       return;
     }
     default: throw new Error('Usage: legion vps key | check <address> | add [name] <address> | repair <name> | remove <name>');

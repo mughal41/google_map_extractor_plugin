@@ -1,6 +1,6 @@
 /** Runs one Google Maps search in headless Chromium and returns the places in it. */
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Cookie, type Page } from 'playwright';
 import { decodeResponse, UnreadableResponseError } from '../maps/decode.ts';
 import { parseSearchResponse, rawPlaces } from '../maps/parser.ts';
 import type { FailCode, Job, Place } from '../protocol.ts';
@@ -11,6 +11,7 @@ const MAX_PAGES = 6;
 const FIRST_RESPONSE_MS = 45_000;
 const NEXT_RESPONSE_MS = 4_000;
 const SCROLL_ATTEMPTS = 5;
+const CONSENT_MS = 15_000;
 /** A fresh browser now and then keeps memory flat. */
 const JOBS_PER_BROWSER = 25;
 
@@ -26,6 +27,19 @@ export function blockingReason(url: string, status = 200): FailCode | null {
   if (hostname.startsWith('consent.')) return 'CONSENT_REQUIRED';
   if (pathname.startsWith('/sorry') || status === 429 || status === 403) return 'BLOCKED';
   return null;
+}
+
+/** Declines Google's cookies on the page shown in Europe, which then goes on to the map. False if it has no such button. */
+async function rejectCookies(page: Page): Promise<boolean> {
+  const byName = page.getByRole('button', { name: /^(reject all|alle ablehnen)$/i });
+  // The form that declines, whatever language its button is in.
+  const byForm = page.locator('form:has(input[name="set_eom"][value="true"])').locator('button, input[type="submit"]');
+  try {
+    // Phones and computers get a button each, and one of the two is hidden.
+    await byName.or(byForm).filter({ visible: true }).first().click({ timeout: CONSENT_MS });
+    await page.waitForURL((url) => !url.hostname.startsWith('consent.'), { waitUntil: 'domcontentloaded', timeout: CONSENT_MS });
+    return true;
+  } catch { return false; }
 }
 
 /** Keeps the last reply that could not be read, so its cause can be found without searching again. */
@@ -50,6 +64,8 @@ export class MapsSearcher {
   #browser: Browser | null = null;
   #context: BrowserContext | null = null;
   #jobs = 0;
+  /** Google's note that cookies were declined, so a fresh browser is not asked again. */
+  #declined: Cookie[] = [];
 
   async run(job: Job): Promise<SearchResult> {
     const context = await this.#open();
@@ -81,6 +97,7 @@ export class MapsSearcher {
     if (this.#context) return this.#context;
     this.#browser = await chromium.launch({ chromiumSandbox: true });
     this.#context = await this.#browser.newContext({ locale: 'en-US', viewport: { width: 1280, height: 800 } });
+    if (this.#declined.length) await this.#context.addCookies(this.#declined);
     // Map pictures are not needed; skipping them saves Google and this server most of the traffic.
     await this.#context.route(/\/maps\/vt|\.googleusercontent\.com\/|streetviewpixels/, (route) => route.abort());
     return this.#context;
@@ -90,6 +107,8 @@ export class MapsSearcher {
     const bodies: Promise<string>[] = [];
     let blocked: FailCode | null = null;
     page.on('response', (response) => {
+      // Also after the cookie page, which leads on to the map by itself.
+      if (response.request().isNavigationRequest() && response.frame() === page.mainFrame() && blockingReason(response.url(), response.status()) === 'BLOCKED') blocked ??= 'BLOCKED';
       if (!response.url().startsWith('https://www.google.com/search?tbm=map')) return;
       blocked ??= blockingReason(response.url(), response.status());
       if (response.ok()) {
@@ -115,7 +134,12 @@ export class MapsSearcher {
     };
 
     const response = await page.goto(searchUrl(job.query, job.tile), { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    blocked = blockingReason(page.url(), response?.status());
+    blocked ??= blockingReason(page.url(), response?.status());
+    if (blocked === 'CONSENT_REQUIRED') {
+      blocked = null;
+      if (await rejectCookies(page)) this.#declined = (await page.context().cookies('https://www.google.com')).filter((cookie) => cookie.name === 'SOCS');
+      blocked ??= blockingReason(page.url());
+    }
     if (!await waitForPage(1, FIRST_RESPONSE_MS)) throw new SearchError('TIMEOUT', 'No search response');
 
     const places = new Map<string, Place>();

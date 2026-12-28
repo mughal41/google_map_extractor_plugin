@@ -100,7 +100,7 @@ export class AlertMonitor {
         problems.push({ key: `offline:${w.name}`, level: 'critical', worker: w.name, title: 'Stopped answering', response: 'Its search went back to the queue. Check that the VPS is on and online' });
       }
       if (w.paused && w.pause_reason === 'consent') {
-        problems.push({ key: `consent:${w.name}`, level: 'warning', worker: w.name, title: 'Google shows a consent page here', response: 'Paused this worker. Its searches go to the others' });
+        problems.push({ key: `consent:${w.name}`, level: 'warning', worker: w.name, title: 'Could not get past Google’s cookie page', response: 'Paused this worker. Its searches go to the others' });
       }
       problems.push(...machineProblems({ name: w.name, host: w.host?.swapTotalMb === undefined ? null : w.host, online, isMaster: false }, open));
     }
