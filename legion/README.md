@@ -17,7 +17,8 @@ The dashboard is at <http://localhost:8700>:
 - **Places**: every country and town with its progress. The fleet works down the list by itself; **Prioritize** moves
   one to the front, and a country can be skipped.
 - **Categories**: what is searched for, in what order, collected and left. Clusters are mixes of categories with their
-  own progress and export. Suggestions come from what Google calls the places found so far.
+  own progress and export. Switches count for the whole fleet; **Give to…** lets chosen soldiers do a cluster or category
+  first, as a plan. Suggestions come from what Google calls the places found so far.
 - **Schedule**: plans, when each country should start, and the working hours. A plan says what is collected first (a
   cluster, a country or both) and when. Some are ready-made, and you can save your own; changing one changes it for all
   its soldiers. Without one, a soldier follows the standard plan: town by town, category by category.

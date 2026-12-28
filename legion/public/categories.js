@@ -1,14 +1,15 @@
-import { $, act, api, bar, button, chip, el, fill, icon, number, openDialog, percent, plural, span, stat, strip, tip, title, toggle } from './dom.js';
+import { $, act, api, avatar, bar, button, chip, el, fill, icon, list, number, openDialog, percent, plural, span, stat, strip, tip, title, toggle } from './dom.js';
 import { clusters, suggestions } from './clusters.js';
 import { coverage } from './details.js';
 import { isDragging, pickUp } from './motion.js';
+import { firstBy, giveFirst } from './plan.js';
 import { chooseTownSize, sizeName } from './places.js';
 
 let status;
 const left = (c) => Math.max(0, c.searches - c.done - c.failed);
 const country = (s) => (s.current?.kind === 'town' ? s.current.country : s.current?.name) ?? null;
 
-export const head = (s) => ({ title: 'Categories', sub: `${s.categories.filter((c) => c.enabled).length} of ${s.categories.length} are collected. Drag a card to change its order or group.`, action: { icon: 'plus', label: 'Add a category', help: 'Add a category\nAnything you would type into Google Maps', run: () => edit(null) } });
+export const head = (s) => ({ title: 'Categories', sub: `${s.categories.filter((c) => c.enabled).length} of ${s.categories.length} are collected by the whole fleet. Drag a card to change its order.`, action: { icon: 'plus', label: 'Add a category', help: 'Add a category\nAnything you would type into Google Maps', run: () => edit(null) } });
 
 function edit(c) {
   const name = country(status);
@@ -45,14 +46,15 @@ function card(c, s) {
   const complete = c.enabled && c.searches > 0 && !left(c);
   const name = country(s);
   const days = s.capacity ? left(c) / s.capacity : null;
+  const soldiers = firstBy(s, { category: c.id });
   return el('li', { className: `cat${c.enabled ? '' : ' off'}`, data: { key: c.id, tip: [title(c.query), `${plural(c.places, 'place')} collected so far`, `${number(c.done)} searches done, ${number(left(c))} left`, name && c.here && `${name}: ${number(c.here.done)} of ${number(c.here.searches)}`, c.enabled ? days !== null && days > 0 && `Alone it would take ${span(days)}` : 'Switched off. Its places are kept.'].filter(Boolean).join('\n') },
     onpointerdown: (event) => pickUp(event, event.currentTarget, [...document.querySelectorAll('.board .cats')], (list, before) =>
       act({ action: 'category-update', id: c.id, tier: Number(list.dataset.tier), before: before?.dataset.key ?? null }, `${c.query} moved`, { action: 'category-update', id: c.id, tier: c.tier, before: following(c, s) })) },
   complete && el('span', { className: 'corner' }, 'Done'),
   el('div', { className: 'cat-top' }, el('strong', {}, title(c.query)), toggle(`Collect ${c.query}`, c.enabled, (enabled) => act({ action: 'category-update', id: c.id, enabled }, enabled ? `${c.query} will be collected` : `${c.query} is off. Its places are kept.`, { action: 'category-update', id: c.id, enabled: !enabled }))),
   bar(`${c.query} progress`, c.here && c.enabled ? c.here.done : c.done, c.here && c.enabled ? c.here.searches : c.searches),
-  el('div', { className: 'cat-foot sub' }, el('span', {}, c.places ? plural(c.places, 'place') : c.enabled ? 'Not started' : 'Off'), el('span', {}, c.here && c.enabled ? `${percent(c.here.done, c.here.searches)} of ${name}` : ''),
-    button(icon('edit'), () => edit(c), { className: 'bare', 'aria-label': `Edit ${c.query}` })));
+  el('div', { className: 'cat-foot sub' }, el('span', {}, !c.enabled && !c.places ? 'Off' : [plural(c.places, 'place'), c.here && c.enabled && percent(c.here.done, c.here.searches)].filter(Boolean).join(', ')),
+    el('span', { className: 'cat-tools' }, button(soldiers.length ? [avatar(soldiers[0]), soldiers.length > 1 ? `+${soldiers.length - 1} first` : 'first'] : 'Give to…', () => giveFirst({ category: c.id }), { className: 'link give', 'aria-label': `Give ${c.query} to soldiers`, data: { tip: soldiers.length ? `${list(soldiers)} ${soldiers.length > 1 ? 'do' : 'does'} this first\nClick to change` : 'Give to…\nChosen soldiers do this first' } }), button(icon('edit'), () => edit(c), { className: 'bare', 'aria-label': `Edit ${c.query}` }))));
 }
 const following = (c, s) => { const group = s.categories.filter((x) => x.tier === c.tier); return group[group.indexOf(c) + 1]?.id ?? null; };
 

@@ -25,8 +25,8 @@ const TOUR = {
     [action, 'Town size', 'Leaves out small towns, to finish countries sooner.'] ] },
   categories: { name: 'Categories', steps: [
     [inPage('categories', '.ideas'), 'Ideas from your own data', 'What to collect next, worked out from the places found so far.'],
-    [inPage('categories', '.clusters'), 'Clusters', 'A cluster groups categories, such as everything about health. Its switch turns all of them on or off, and it has its own progress and export.'],
-    [inPage('categories', '.board'), 'What is searched, and when', 'Switched-on categories are searched from left to right, top to bottom. Drag a card to change that order.'],
+    [inPage('categories', '.clusters'), 'Clusters', 'A cluster groups categories, such as everything about health. Its switch turns all of them on or off for the whole fleet. Give to… lets chosen soldiers do it first.'],
+    [inPage('categories', '.board'), 'What is searched, and when', 'Switched-on categories are searched from left to right, top to bottom. Drag a card to change that order. The server button on a card gives it to chosen soldiers.'],
     [action, 'Add a category', 'Type anything you would type into Google Maps, such as car washes.'] ] },
   schedule: { name: 'Schedule', steps: [
     [card('schedule', 'Plans'), 'Plans', 'A plan says what is collected first, where and when. Some are ready-made. Give to… chooses its soldiers, and New plan makes your own.'],

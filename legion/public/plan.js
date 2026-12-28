@@ -1,31 +1,35 @@
 /** Plans: what soldiers do first and when they work. See one, choose one, make one, and give it to soldiers. */
-import { $, act, api, avatar, button, chip, el, flag, icon, list, number, openDialog, panel, plural, span, stepper, strip, title, workerState } from './dom.js';
+import { $, act, api, avatar, button, chip, el, flag, icon, list, morph, number, openDialog, panel, plural, span, stepper, strip, title, workerState } from './dom.js';
 import { picker, tick } from './controls.js';
 import { loadCountries } from './places.js';
 import { chosenHours, hoursEffect, hoursFields, hoursForm, hoursText } from './schedule.js';
 
-const STANDARD = { id: null, name: 'Standard plan', cluster: null, focus: null, schedule: null, ready: true };
+const STANDARD = { id: null, name: 'Standard plan', cluster: null, categories: [], focus: null, schedule: null, ready: true };
 const PICTURES = { health: 'heart', everyday: 'bag', travel: 'globe', night: 'clock' };
 const picture = (plan) => (plan.id ? PICTURES[plan.id] ?? 'calendar' : 'star');
 const every = (s) => [STANDARD, ...s.plans];
 export const planOf = (w, s) => s.plans.find((p) => p.id === w.plan) ?? STANDARD;
 export const planText = (w, s) => planOf(w, s).name;
 
-const clusterOf = (plan, s) => s.clusters.find((c) => c.id === plan.cluster);
+const clusterOf = (plan, s) => (plan.categories?.length ? undefined : s.clusters.find((c) => c.id === plan.cluster));
+/** The categories a plan puts first: its own choice, or those of its cluster. None means all in order. */
+const firstOf = (plan, s) => (plan.categories?.length ? plan.categories : clusterOf(plan, s)?.categories ?? []);
+const word = (c) => (/^atms?$/i.test(c.query) ? title(c.query) : c.query);
 /** The first few names, and how many more. */
 const some = (all, n = 3) => (all.length > n + 1 ? `${all.slice(0, n).join(', ')} and ${all.length - n} more` : list(all));
-const queries = (s, test) => s.categories.filter(test).map((c) => c.query);
-/** Categories of the plan's cluster that nobody collects yet. */
-const missing = (plan, s) => s.categories.filter((c) => clusterOf(plan, s)?.categories.includes(c.id) && !c.enabled);
+const queries = (s, test) => s.categories.filter(test).map(word);
+const firstWords = (plan, s) => queries(s, (c) => firstOf(plan, s).includes(c.id));
+/** Categories the plan puts first that nobody collects yet. */
+const missing = (plan, s) => s.categories.filter((c) => firstOf(plan, s).includes(c.id) && !c.enabled);
 
 function what(plan, s) {
   const cluster = clusterOf(plan, s);
-  if (!cluster) return `Everything that is switched on: ${some(queries(s, (c) => c.enabled))}`;
-  return `${cluster.name} first: ${some(queries(s, (c) => cluster.categories.includes(c.id)))}. Then the rest.`;
+  if (!firstOf(plan, s).length) return `Everything that is switched on: ${some(queries(s, (c) => c.enabled))}`;
+  return cluster ? `${cluster.name} first: ${some(firstWords(plan, s))}. Then the rest.` : `${title(some(firstWords(plan, s)))} first. Then the rest.`;
 }
 const where = (plan, now) => (plan.focus ? `${plan.focus} first, then country by country` : `Country by country${now ? `, now ${now}` : ''}`);
 const when = (plan, s) => (plan.schedule ? hoursText(plan.schedule) : `${hoursText(s.schedule)}, like the fleet`);
-const short = (plan, s) => [clusterOf(plan, s) ? some(queries(s, (c) => clusterOf(plan, s).categories.includes(c.id)), 2) : 'Everything', plan.focus && `in ${plan.focus}`, plan.schedule && hoursText(plan.schedule)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
+const short = (plan, s) => [firstOf(plan, s).length ? some(firstWords(plan, s), 2) : 'Everything', plan.focus && `in ${plan.focus}`, plan.schedule && hoursText(plan.schedule)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
 
 const line = (name, label, text) => el('li', { data: { key: label } }, icon(name), el('div', { className: 'who' }, el('span', { className: 'sub' }, label), el('strong', {}, text)));
 const story = (plan, s, now) => [line('layers', 'What', what(plan, s)), line('places', 'Where', where(plan, now)), line('clock', 'When', when(plan, s))];
@@ -34,6 +38,7 @@ const story = (plan, s, now) => [line('layers', 'What', what(plan, s)), line('pl
 const preview = (plan, on = []) => {
   const query = new URLSearchParams({ focus: plan.focus ?? '', cluster: plan.cluster ?? '' });
   on.forEach((c) => query.append('on', c.id));
+  (plan.categories ?? []).forEach((id) => query.append('category', id));
   return api(`/api/coverage?${query}`);
 };
 
@@ -89,7 +94,7 @@ export async function choosePlan(names, picked) {
   const own = s.plans.filter((p) => !p.ready);
   const show = () => {
     const off = missing(view.plan, s);
-    const empty = off.length > 0 && !view.on && off.length === clusterOf(view.plan, s).categories.length;
+    const empty = off.length > 0 && !view.on && off.length === firstOf(view.plan, s).length;
     openDialog({
       icon: 'calendar', title: `Choose a plan for ${who}`, sub: 'Pick one to see what it would do. Nothing changes until you give it.', wide: 'more',
       body: el('div', { className: 'plan-pick' },
@@ -118,36 +123,56 @@ function give(s, gives, name, on = []) {
     { action: 'plan-give', gives: gives.map(([w]) => ({ name: w.name, plan: w.plan })), off: ids });
 }
 
-/** Tick the soldiers that should have this plan. */
-async function givePlan(id) {
+const without = (name, s) => { const taken = new Set(every(s).map((p) => p.name.toLowerCase())); for (let i = 1; ; i += 1) { const x = i > 1 ? `${name} ${i}` : name; if (!taken.has(x.toLowerCase())) return x; } };
+const same = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+/** Soldiers that do this cluster, or this category, before anything else. */
+export const firstBy = (s, { cluster, category }) => s.workers.filter((w) => { const p = planOf(w, s); return cluster ? clusterOf(p, s)?.id === cluster : firstOf(p, s).includes(category); }).map((w) => w.name);
+
+/** From the Categories page: hand a cluster or one category to soldiers. Uses the plan that says just that, or makes it. */
+export async function giveFirst({ cluster = null, category = null }) {
   const s = await api('/api/status');
-  const plan = every(s).find((p) => p.id === id);
+  const categories = category ? [category] : [];
+  const plan = s.plans.find((p) => !p.focus && !p.schedule && (category ? same(p.categories ?? [], categories) : clusterOf(p, s)?.id === cluster));
+  const name = category ? title(s.categories.find((c) => c.id === category).query) : s.clusters.find((k) => k.id === cluster).name;
+  givePlan(plan?.id, plan ? null : { name: without(`${name} first`, s), cluster, categories, focus: null, schedule: null });
+}
+
+/** Tick the soldiers that should have this plan. A `draft` is saved together with them. */
+async function givePlan(id, draft = null) {
+  const s = await api('/api/status');
+  const plan = draft ?? every(s).find((p) => p.id === id);
   const before = new Set(s.workers.filter((w) => planOf(w, s) === plan).map((w) => w.name));
   const chosen = new Set(before);
   const show = () => {
     const changed = s.workers.filter((w) => chosen.has(w.name) !== before.has(w.name));
     const off = changed.some((w) => chosen.has(w.name)) ? missing(plan, s) : [];
-    const flip = (w) => { if (!id && before.has(w.name)) return; chosen.has(w.name) ? chosen.delete(w.name) : chosen.add(w.name); show(); };
+    const flip = (w) => { if (!id && !draft && before.has(w.name)) return; chosen.has(w.name) ? chosen.delete(w.name) : chosen.add(w.name); show(); };
     openDialog({
-      icon: picture(plan), title: `Who follows "${plan.name}"?`, sub: id ? 'Soldiers you untick go back to the standard plan' : 'Tick soldiers to bring them back to the standard plan', wide: true,
+      icon: picture(plan), title: draft || firstOf(plan, s).length ? `Who does ${plan.name.replace(/ first$/, '')} first?` : `Who follows "${plan.name}"?`, sub: draft || firstOf(plan, s).length ? 'They do this first, then help with the rest. It replaces the plan they have now.' : id ? 'Soldiers you untick go back to the standard plan' : 'Tick soldiers to bring them back to the standard plan', wide: true,
       body: [el('ul', { className: 'plan-list' }, s.workers.map((w) => el('li', { className: chosen.has(w.name) ? 'on' : '', data: { key: w.name }, onclick: (e) => { if (!e.target.closest('button')) flip(w); } },
         tick(w.name, chosen.has(w.name), () => flip(w)), avatar(w.name), el('div', { className: 'who' }, el('strong', {}, w.name), el('span', { className: 'sub' }, before.has(w.name) ? 'Follows it now' : `Now: ${planText(w, s)}`))))),
       off.length > 0 && strip(`This also switches on ${list(off.map((c) => c.query))} for the whole fleet, because nobody collects ${off.length > 1 ? 'them' : 'it'} yet.`)],
-      action: button('Save', async () => { if (await give(s, changed.map((w) => [w, chosen.has(w.name) ? id : null]), id && changed.some((w) => chosen.has(w.name)) ? plan.name : STANDARD.name, off)) $('dialog').close(); }, { className: 'primary', disabled: !changed.length }),
+      action: button('Save', async () => {
+        const mine = draft ? (await act({ action: 'plan-save', ...draft }))?.id : id;
+        if (draft && !mine) return;
+        if (await give(s, changed.map((w) => [w, chosen.has(w.name) ? mine : null]), mine && changed.some((w) => chosen.has(w.name)) ? plan.name : STANDARD.name, off)) $('dialog').close(); }, { className: 'primary', disabled: !changed.length }),
     });
   };
   show();
 }
 
+const OWN = 'own';
 const STEPS = ['What and where', 'When', 'Name and check'];
 
 /** Three steps to a plan of your own. With `names` it is given to those soldiers at the end. With `old` that plan is changed. */
 export async function makePlan(names = [], old = null) {
   const [s, countries] = await Promise.all([api('/api/status'), loadCountries()]);
-  const form = { step: 0, cluster: clusterOf(old ?? {}, s)?.id ?? '', focus: old?.focus ?? '', name: old?.name ?? '', typed: Boolean(old), found: null, error: '', ...hoursForm(old?.schedule) };
-  const draft = () => ({ ...old, name: form.name.trim(), cluster: form.cluster || null, focus: form.focus || null, schedule: chosenHours(form) });
+  const form = { step: 0, cluster: old?.categories?.length ? OWN : clusterOf(old ?? {}, s)?.id ?? '', categories: new Set(old?.categories ?? []), focus: old?.focus ?? '', name: old?.name ?? '', typed: Boolean(old), found: null, error: '', ...hoursForm(old?.schedule) };
+  const draft = () => ({ ...old, name: form.name.trim(), cluster: form.cluster === OWN ? null : form.cluster || null, categories: form.cluster === OWN ? s.categories.filter((c) => form.categories.has(c.id)).map((c) => c.id) : [], focus: form.focus || null, schedule: chosenHours(form) });
   const suggest = () => {
-    const base = [clusterOf(draft(), s)?.name, form.focus && `${clusterOf(draft(), s) ? 'in ' : ''}${form.focus}`].filter(Boolean).join(' ') || 'Everything';
+    const kind = clusterOf(draft(), s)?.name ?? (firstOf(draft(), s).length ? title(some(firstWords(draft(), s), 1)) : null);
+    const base = [kind, form.focus && `${kind ? 'in ' : ''}${form.focus}`].filter(Boolean).join(' ') || 'Everything';
     const wanted = `${base}${form.mode === 'custom' ? `, ${form.to <= form.from ? 'nights' : 'set hours'}` : ''}`;
     const taken = new Set(every(s).filter((p) => p !== old).map((p) => p.name.toLowerCase()));
     for (let i = 1; ; i += 1) { const name = i > 1 ? `${wanted} ${i}` : wanted; if (!taken.has(name.toLowerCase())) return name; }
@@ -166,10 +191,12 @@ export async function makePlan(names = [], old = null) {
     () => ({
       sub: 'What should be collected first?',
       body: [el('div', {}, el('span', { className: 'label' }, 'Kind of place'), el('div', { className: 'choices plan-mixes' }, kind('', 'Everything', 'star', some(queries(s, (c) => c.enabled), 2)),
-        s.clusters.map((c) => kind(c.id, c.name, PICTURES[c.id] ?? 'layers', some(queries(s, (x) => c.categories.includes(x.id)), 2))))),
+        s.clusters.map((c) => kind(c.id, c.name, PICTURES[c.id] ?? 'layers', some(queries(s, (x) => c.categories.includes(x.id)), 2))), kind(OWN, 'Choose categories', 'sliders', 'Any of them'))),
+      form.cluster === OWN && el('div', { className: 'plan-own', data: { key: 'own' } }, s.groups.map((g) => el('fieldset', { data: { key: `g${g.tier}` } }, el('legend', {}, g.name), el('div', { className: 'labels' }, s.categories.filter((c) => c.tier === g.tier).map((c) => button([morph(form.categories.has(c.id) ? 'check' : 'plus'), title(c.query)],
+        () => { if (!form.categories.delete(c.id)) form.categories.add(c.id); show(); }, { className: 'label-chip', 'aria-pressed': form.categories.has(c.id), data: { key: c.id } })))))),
       el('div', { className: 'field', data: { key: 'country' } }, el('span', { className: 'label' }, 'Country'), picker('plan-country', 'Country', [['', 'Country by country, in the order on Places'], ...countries.filter((c) => !c.skipped).map((c) => [c.name, `${c.name} first`])], form.focus, (name) => { form.focus = name; show(); })),
-      strip(`${what(draft(), s)}${/[.]$/.test(what(draft(), s)) ? '' : '.'} ${where(draft())}.`)],
-      cancel: names.length ? 'Back' : 'Cancel', onCancel: back, action: button('Next', () => go(1), { className: 'primary' }),
+      strip(form.cluster === OWN && !form.categories.size ? 'Choose at least one category.' : `${what(draft(), s)}${/[.]$/.test(what(draft(), s)) ? '' : '.'} ${where(draft())}.`)],
+      cancel: names.length ? 'Back' : 'Cancel', onCancel: back, action: button('Next', () => go(1), { className: 'primary', disabled: form.cluster === OWN && !form.categories.size }),
     }),
     () => {
       const hours = chosenHours(form);
@@ -193,7 +220,7 @@ export async function makePlan(names = [], old = null) {
   async function save() {
     const plan = draft();
     if (!plan.name) { form.error = 'Give the plan a name.'; show(); return; }
-    const fields = ({ name, cluster, focus, schedule }) => ({ name, cluster, focus, schedule });
+    const fields = ({ name, cluster, categories, focus, schedule }) => ({ name, cluster, categories: categories ?? [], focus, schedule });
     if (every(s).some((p) => p.id !== (old?.id ?? '') && p.name.toLowerCase() === plan.name.toLowerCase())) { form.error = `Another plan is called "${plan.name}". Choose another name.`; show(); return; }
     const off = missing(plan, s);
     if (old) {

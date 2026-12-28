@@ -1,6 +1,7 @@
 /** Mixes of categories that belong together for you, such as everything one errand needs. */
-import { $, act, api, bar, button, el, icon, morph, number, openDialog, panel, percent, plural, span, strip, title, toggle } from './dom.js';
+import { $, act, api, avatar, bar, button, el, icon, morph, number, openDialog, panel, percent, list, plural, span, strip, title, toggle } from './dom.js';
 import { showCategory } from './data.js';
+import { firstBy, giveFirst } from './plan.js';
 
 /** Ready-made clusters, one click away. The first three come with a new Legion. */
 const IDEAS = [
@@ -21,7 +22,7 @@ export function editCluster(k, s) {
       s.groups.map((g) => el('fieldset', { data: { key: `g${g.tier}` } }, el('legend', {}, g.name), el('div', { className: 'labels' }, s.categories.filter((c) => c.tier === g.tier).map((c) => button([morph(form.chosen.has(c.id) ? 'check' : 'plus'), title(c.query)],
         () => { if (!form.chosen.delete(c.id)) form.chosen.add(c.id); show(); }, { className: 'label-chip', 'aria-pressed': form.chosen.has(c.id), data: { key: c.id } }))))),
       strip(form.error || (form.chosen.size ? `${plural(form.chosen.size, 'category', 'categories')} chosen. A place that fits several counts once.` : 'Choose at least one category.'))],
-    ...(k ? { cancel: 'Remove it', onCancel: async () => { if (await act({ action: 'cluster-remove', id: k.id }, `${k.name} was removed. Its places stay.`, { action: 'cluster-save', id: k.id, name: k.name, categories: k.categories })) $('dialog').close(); } } : {}),
+    ...(k ? { cancel: 'Remove it', onCancel: async () => { if (await act({ action: 'cluster-remove', id: k.id }, `${k.name} was removed. Its places stay.`, (r) => ({ action: 'cluster-save', id: r.id, name: r.name, categories: r.categories }))) $('dialog').close(); } } : {}),
     action: button(k ? 'Save changes' : 'Create cluster', async () => {
       const name = form.name.trim();
       if (!name || !form.chosen.size) { form.error = name ? 'Choose at least one category.' : 'Give the cluster a name.'; show(); $('cluster-name').focus(); return; }
@@ -31,6 +32,11 @@ export function editCluster(k, s) {
   });
   show();
 }
+
+/** Who does a cluster or category before anything else, and the button to change that. */
+export const duty = (names, on, name, run) => el('div', { className: 'plan-foot duty-foot', data: { key: 'duty' } },
+  names.length ? el('span', { className: 'plan-soldiers' }, names.slice(0, 3).map((n) => avatar(n)), el('span', { className: 'sub' }, `${names.length > 2 ? `${names.length} soldiers` : list(names)} first`)) : el('span', { className: 'sub' }, on ? 'Everyone, in turn' : 'Nobody, it is off'),
+  button([icon('fleet'), 'Give to…'], run, { 'aria-label': `Give ${name} to soldiers`, data: { tip: `Give ${name} to soldiers\nThey do it first, in every country` } }));
 
 function card(k, s) {
   const mine = s.categories.filter((c) => k.categories.includes(c.id));
@@ -45,12 +51,13 @@ function card(k, s) {
     el('div', { className: 'labels' }, mine.slice(0, 5).map((c) => el('span', { className: `label-chip${c.enabled ? '' : ' off'}` }, title(c.query))), mine.length > 5 && el('span', { className: 'label-chip' }, `+${mine.length - 5}`)),
     bar(`${k.name} progress`, done, searches),
     el('div', { className: 'cat-foot sub' }, el('span', {}, `${plural(k.places, 'place')}, ${on.length} of ${mine.length} on`), el('span', {}, here ? `${percent(done, searches)} of ${here}` : percent(done, searches))),
+    duty(firstBy(s, { cluster: k.id }), on.length > 0, k.name, () => giveFirst({ cluster: k.id })),
     el('div', { className: 'pair' }, button([icon('data'), 'Data'], () => showCategory(`cluster:${k.id}`), { 'aria-label': `See the places of ${k.name}` }), button([icon('edit'), 'Edit'], () => editCluster(k, s), { 'aria-label': `Edit ${k.name}` })));
 }
 
 const ready = (s) => IDEAS.map(([name, ids]) => [name, ids.filter((id) => s.categories.some((c) => c.id === id))]).filter(([name, ids]) => ids.length > 1 && !s.clusters.some((k) => k.name.toLowerCase() === name.toLowerCase()));
 
-export const clusters = (s) => panel('Clusters', 'Mixes of categories, each with its own progress and export', el('div', { className: 'stack' }, el('ul', { className: 'clusters' }, s.clusters.map((k) => card(k, s)),
+export const clusters = (s) => panel('Clusters', 'Mixes of categories. The switch is for the whole fleet. Give to… lets chosen soldiers do one first.', el('div', { className: 'stack' }, el('ul', { className: 'clusters' }, s.clusters.map((k) => card(k, s)),
   el('li', { className: 'enlist-slot', data: { key: '+cluster' } }, button([el('span', { className: 'tile' }, morph('plus')), el('strong', {}, 'New cluster'), el('span', { className: 'sub' }, 'Choose your own mix')], () => editCluster(null, s)))),
 ready(s).length > 0 && el('div', { className: 'labels ready' }, el('span', { className: 'sub' }, 'Ready-made, add with one click'), ready(s).map(([name, ids]) => button([morph('plus'), name], () => act({ action: 'cluster-save', name, categories: ids }, `${name} is ready`, (r) => ({ action: 'cluster-remove', id: r.id })),
   { className: 'label-chip', data: { key: name, tip: `${name}\n${ids.map((id) => title(s.categories.find((c) => c.id === id).query)).join(', ')}` } })))));

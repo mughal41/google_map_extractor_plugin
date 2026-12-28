@@ -379,6 +379,15 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     }
     assert.deepEqual(done, ['Oman banks', 'Oman atms', 'Oman hospitals']);
     assert.equal((await claim(b)).country, 'Pakistan');
+    const own = (await store.savePlan({ name: 'Own mix', schedule: null, focus: null, cluster: null, categories: ['atms'] }))!;
+    assert.ok(await store.givePlans([{ name: 'b', plan: own }]));
+    const mixed = (await reports.status(null)).plans.find((p) => p.id === own)!;
+    assert.deepEqual([mixed.cluster, mixed.categories], [null, ['atms']]);
+    assert.equal((await reports.coverage({ categories: ['atms'] })).coming[0]!.category, 'atms');
+    await assert.rejects(store.savePlan({ name: 'Lost too', schedule: null, focus: null, cluster: null, categories: ['nothing'] }));
+    const removed = (await store.removePlan(own))!;
+    assert.ok(await store.restorePlan(removed.plan, removed.soldiers));
+    assert.deepEqual((await reports.status(null)).plans.find((p) => p.id === own)!.categories, ['atms']);
     await store.removeCluster(cluster);
     assert.equal((await claim(a)).country, 'Oman', 'a removed cluster is ignored');
   });
@@ -426,7 +435,7 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     assert.equal((await reports.data({ category: `cluster:${mix}` })).total, 3);
     await store.saveCluster({ id: mix, name: 'Money', categories: ['banks'] });
     assert.equal((await reports.data({ category: `cluster:${mix}` })).total, 0);
-    assert.equal(await store.removeCluster(mix), true);
+    assert.equal((await store.removeCluster(mix))?.id, mix);
     const read = async (rows: AsyncGenerator<string>) => { let text = ''; for await (const chunk of rows) text += chunk; return text.trim().split('\r\n'); };
     assert.equal((await read(exportCsv(pool, { worker: 'a' }))).length, 3);
     assert.equal((await read(exportCsv(pool, { day: days[0]!.day }))).length, 2);

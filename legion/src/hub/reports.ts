@@ -195,7 +195,7 @@ export class Reports {
                     (select count(*) from jobs j join workers w on w.name = j.worker where w.egress_key = e.key and j.status = 'done' and j.finished_at >= current_date - 1 and j.finished_at < current_date) end as yesterday
            from egress e
            where exists (select 1 from workers w where w.egress_key = e.key) order by key`),
-      all(`select w.name, w.egress_key as egress, w.paused, w.state, w.state_until as "stateUntil", w.last_seen as "lastSeen", w.host, w.restart_requested as restarting, p.schedule, p.focus, p.cluster, w.plan, w.link - 'hostKey' as link, w.created_at as "createdAt",
+      all(`select w.name, w.egress_key as egress, w.paused, w.state, w.state_until as "stateUntil", w.last_seen as "lastSeen", w.host, w.restart_requested as restarting, p.schedule, p.focus, p.cluster, p.categories, w.plan, w.link - 'hostKey' as link, w.created_at as "createdAt",
                   coalesce(w.last_seen > now() - interval '90 seconds', false) as online,
                   (select json_build_object('query', j.query, 'town', a.name, 'country', a.country) from jobs j join areas a on a.id = j.area_id
                     where j.worker = w.name and j.status = 'leased' limit 1) as job,
@@ -230,7 +230,7 @@ export class Reports {
     const now = town ? null : unfinished.find((c) => c.active) ?? unfinished[0] ?? null;
     const country = town?.country ?? now?.name ?? null;
     const [categories, clusters, plans] = await Promise.all([this.categories(country), this.clusters(),
-      this.#all<Plan>('select id, name, cluster, focus, schedule, ready from plans order by ready desc, created_at, name')]);
+      this.#all<Plan>('select id, name, cluster, categories, focus, schedule, ready from plans order by ready desc, created_at, name')]);
     const at = new Date();
     const advice = advise(workers, egress, schedule, SECONDS_PER_SEARCH);
     return {

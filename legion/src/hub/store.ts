@@ -26,7 +26,7 @@ export const RULES = {
   holdAtSwap: 80,
 } as const;
 
-export interface Worker { name: string; egress_key: string; paused: boolean; schedule: Schedule | null; focus: string | null; cluster: string | null }
+export interface Worker { name: string; egress_key: string; paused: boolean; schedule: Schedule | null; focus: string | null; cluster: string | null; categories: string[] | null }
 /** How the master reaches a VPS over SSH. */
 export interface Link { address: string; port: number; user: string; hostKey: string }
 type Level = 'info' | 'warning' | 'critical';
@@ -58,13 +58,13 @@ const unfinishedUnits = async (db: pg.Pool | Tx, categories: CategoryRow[], wher
 const COUNTRY_ORDER = 'select name from countries where not skipped order by prioritized desc nulls last, position';
 
 /** What a soldier does first. Without either it follows the campaign plan. */
-export interface Preference { focus?: string | null; cluster?: string | null }
+export interface Preference { focus?: string | null; cluster?: string | null; categories?: string[] | null }
 export interface Plan extends Required<Preference> { id: string; name: string; schedule: Schedule | null; ready: boolean }
 
-/** The one place that decides the order: a soldier's own country, prioritized towns, then every country in turn. In each, its cluster goes first. */
-export async function* unitsInOrder(db: pg.Pool | Tx, categories: CategoryRow[], { focus, cluster }: Preference = {}): AsyncGenerator<Unit[]> {
+/** The one place that decides the order: a soldier's own country, prioritized towns, then every country in turn. In each, its cluster or chosen categories go first. */
+export async function* unitsInOrder(db: pg.Pool | Tx, categories: CategoryRow[], { focus, cluster, categories: chosen }: Preference = {}): AsyncGenerator<Unit[]> {
   const smallest = await smallestTown(db);
-  const mix = cluster ? (await db.query<{ categories: string[] }>('select categories from clusters where id = $1', [cluster])).rows[0]?.categories ?? [] : [];
+  const mix = chosen?.length ? chosen : cluster ? (await db.query<{ categories: string[] }>('select categories from clusters where id = $1', [cluster])).rows[0]?.categories ?? [] : [];
   const own = categories.filter((c) => mix.includes(c.id));
   const passes = own.length ? [own, categories] : [categories];
   if (focus) for (const pass of passes) yield unfinishedUnits(db, pass, 'a.country = $3 and a.population >= $4', '', [focus, smallest]);
@@ -101,7 +101,7 @@ export class Store {
 
   async authenticate(token: string): Promise<Worker | null> {
     const { rows } = await this.pool.query<Worker>(
-      'select w.name, w.egress_key, w.paused, p.schedule, p.focus, p.cluster from workers w left join plans p on p.id = w.plan where w.token_hash = $1', [hashToken(token)]);
+      'select w.name, w.egress_key, w.paused, p.schedule, p.focus, p.cluster, p.categories from workers w left join plans p on p.id = w.plan where w.token_hash = $1', [hashToken(token)]);
     return rows[0] ?? null;
   }
 
@@ -226,21 +226,25 @@ export class Store {
     return row!.id;
   }
 
-  async removeCluster(id: string): Promise<boolean> { return Boolean((await this.pool.query('delete from clusters where id = $1', [id])).rowCount); }
+  /** Returns what was removed, to undo it. */
+  async removeCluster(id: string): Promise<{ id: string; name: string; categories: string[] } | null> {
+    return (await this.pool.query<{ id: string; name: string; categories: string[] }>('delete from clusters where id = $1 returning id, name, categories', [id])).rows[0] ?? null;
+  }
 
   setFleetSchedule(schedule: Schedule | null): Promise<void> { return this.#set('schedule', schedule); }
 
   /** Adds a plan, or changes the one with this id for every soldier that has it. Null when another one has the name. */
-  async savePlan({ id, name, cluster, focus, schedule }: Omit<Plan, 'id' | 'ready'> & { id?: string | undefined }): Promise<string | null> {
+  async savePlan({ id, name, cluster, categories, focus, schedule }: Omit<Plan, 'id' | 'ready' | 'categories'> & { id?: string | undefined; categories?: string[] }): Promise<string | null> {
     const { rows: [known] } = await this.pool.query<{ ok: boolean; taken: boolean }>(
-      `select ($1::text is null or exists (select 1 from countries where name = $1)) and ($2::text is null or exists (select 1 from clusters where id = $2)) as ok,
-              exists (select 1 from plans where lower(name) = lower($3) and id is distinct from $4) as taken`, [focus, cluster, name, id ?? null]);
-    if (!known!.ok) throw new Error('The country or cluster of this plan is gone');
+      `select ($1::text is null or exists (select 1 from countries where name = $1)) and ($2::text is null or exists (select 1 from clusters where id = $2))
+                and not exists (select 1 from unnest($5::text[]) x where not exists (select 1 from categories where id = x)) as ok,
+              exists (select 1 from plans where lower(name) = lower($3) and id is distinct from $4) as taken`, [focus, cluster, name, id ?? null, categories ?? []]);
+    if (!known!.ok) throw new Error('The country, cluster or a category of this plan is gone');
     if (known!.taken) return null;
     const { rows: [saved] } = await this.pool.query<{ id: string }>(
-      `insert into plans (id, name, cluster, focus, schedule) values ($1, $2, $3, $4, $5)
-       on conflict (id) do update set name = excluded.name, cluster = excluded.cluster, focus = excluded.focus, schedule = excluded.schedule returning id`,
-      [id ?? randomUUID().slice(0, 8), name, cluster, focus, schedule && JSON.stringify(schedule)]);
+      `insert into plans (id, name, cluster, focus, schedule, categories) values ($1, $2, $3, $4, $5, $6)
+       on conflict (id) do update set name = excluded.name, cluster = excluded.cluster, focus = excluded.focus, schedule = excluded.schedule, categories = excluded.categories returning id`,
+      [id ?? randomUUID().slice(0, 8), name, cluster, focus, schedule && JSON.stringify(schedule), categories ?? []]);
     await this.#event(this.pool, 'info', 'PLAN', `The plan "${name}" was saved`);
     return saved!.id;
   }
@@ -249,7 +253,7 @@ export class Store {
   async removePlan(id: string): Promise<{ plan: Plan; soldiers: string[] } | null> {
     return transaction(this.pool, async (tx) => {
       const { rows: soldiers } = await tx.query<{ name: string }>('select name from workers where plan = $1 order by name for update', [id]);
-      const { rows: [plan] } = await tx.query<Plan>('delete from plans where id = $1 returning id, name, cluster, focus, schedule, ready', [id]);
+      const { rows: [plan] } = await tx.query<Plan>('delete from plans where id = $1 returning id, name, cluster, categories, focus, schedule, ready', [id]);
       if (!plan) return null;
       await this.#event(tx, 'info', 'PLAN', `The plan "${plan.name}" was removed`);
       return { plan, soldiers: soldiers.map((w) => w.name) };
@@ -258,8 +262,8 @@ export class Store {
 
   async restorePlan(plan: Plan, soldiers: string[]): Promise<boolean> {
     return transaction(this.pool, async (tx) => {
-      const { rowCount } = await tx.query('insert into plans (id, name, cluster, focus, schedule, ready) values ($1, $2, $3, $4, $5, $6) on conflict do nothing',
-        [plan.id, plan.name, plan.cluster, plan.focus, plan.schedule && JSON.stringify(plan.schedule), plan.ready]);
+      const { rowCount } = await tx.query('insert into plans (id, name, cluster, focus, schedule, ready, categories) values ($1, $2, $3, $4, $5, $6, $7) on conflict do nothing',
+        [plan.id, plan.name, plan.cluster, plan.focus, plan.schedule && JSON.stringify(plan.schedule), plan.ready, plan.categories ?? []]);
       if (rowCount) await tx.query('update workers set plan = $1 where name = any($2::text[]) and plan is null', [plan.id, soldiers]);
       return Boolean(rowCount);
     });

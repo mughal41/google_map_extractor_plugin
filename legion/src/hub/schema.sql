@@ -38,6 +38,8 @@ create table if not exists plans (
   ready      boolean not null default false,
   created_at timestamptz not null default now()
 );
+-- Used instead of a cluster when it is not empty.
+alter table plans add column if not exists categories text[] not null default '{}';
 create unique index if not exists plans_name on plans (lower(name));
 alter table workers add column if not exists plan text references plans(id) on delete set null;
 alter table workers drop column if exists schedule, drop column if exists focus, drop column if exists cluster;

@@ -53,7 +53,7 @@ const passwordSchema = z.string().max(200);
 const nameSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,40}$/i, 'Use letters, numbers and dashes');
 const phraseSchema = z.string().trim().min(2, 'Type at least two letters').max(60, 'Use 60 letters at most').transform((text) => text.replace(/\s+/g, ' '));
 const groupSchema = z.number().int().min(1).max(4);
-const planFields = { name: z.string().trim().min(1).max(60), cluster: z.string().nullable(), focus: z.string().nullable(), schedule: scheduleSchema.nullable() };
+const planFields = { name: z.string().trim().min(1).max(60), cluster: z.string().nullable(), categories: z.array(z.string()).max(200).default([]), focus: z.string().nullable(), schedule: scheduleSchema.nullable() };
 const controlSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('fleet'), paused: z.boolean() }),
   z.object({ action: z.literal('worker'), name: z.string(), paused: z.boolean() }),
@@ -226,6 +226,11 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
         if (!id) throw new HttpError(409, `Another cluster is called "${command.name}"`);
         return json(res, 200, { id });
       }
+      case 'cluster-remove': {
+        const removed = await store.removeCluster(command.id);
+        if (!removed) throw new HttpError(409, 'This cluster is already gone');
+        return json(res, 200, removed);
+      }
       case 'fleet-schedule': await store.setFleetSchedule(command.schedule); return json(res, 200, { ok: true });
       case 'vps-check': return json(res, 200, linking().startCheck(command.target));
       case 'vps-setup': {
@@ -283,7 +288,7 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
     json(res, 200, { ok: true });
   }
 
-  function change(command: Exclude<z.infer<typeof controlSchema>, { action: 'worker-add' | 'fleet' | 'town-size' | 'town-size-preview' | 'category-add' | 'category-remove' | 'cluster-save' | 'plan-save' | 'plan-remove' | 'fleet-schedule' | 'vps-check' | 'vps-setup' | 'vps-repair' | 'worker-remove' | 'notify' | 'notify-test' | 'password' | 'backup-connect' | 'backup-now' | 'backup-disconnect' }>): Promise<boolean> {
+  function change(command: Exclude<z.infer<typeof controlSchema>, { action: 'worker-add' | 'fleet' | 'town-size' | 'town-size-preview' | 'category-add' | 'category-remove' | 'cluster-save' | 'cluster-remove' | 'plan-save' | 'plan-remove' | 'fleet-schedule' | 'vps-check' | 'vps-setup' | 'vps-repair' | 'worker-remove' | 'notify' | 'notify-test' | 'password' | 'backup-connect' | 'backup-now' | 'backup-disconnect' }>): Promise<boolean> {
     switch (command.action) {
       case 'worker': return store.setWorkerPaused(command.name, command.paused);
       case 'limit': return store.setLimit(command.egress, command.limit);
@@ -294,7 +299,6 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
       case 'category-update': return store.updateCategory(command.id, command);
       case 'category-restore': return store.restoreCategory(command.row);
       case 'categories-enable': return store.enableCategories(command.on, command.off);
-      case 'cluster-remove': return store.removeCluster(command.id);
       case 'plan-restore': return store.restorePlan(command.plan, command.soldiers);
       case 'plan-give': return store.givePlans(command.gives).then(async (ok) => {
         if (ok && command.on.length + command.off.length) await store.enableCategories(command.on, command.off);
@@ -332,7 +336,7 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
       if (!task) throw new HttpError(404, 'This task is gone, because the hub was restarted. Start again.');
       return json(res, 200, task);
     }
-    if (url.pathname === '/api/coverage') return json(res, 200, await reports.coverage({ focus: url.searchParams.get('focus') || null, cluster: url.searchParams.get('cluster') || null, on: url.searchParams.getAll('on') }));
+    if (url.pathname === '/api/coverage') return json(res, 200, await reports.coverage({ focus: url.searchParams.get('focus') || null, cluster: url.searchParams.get('cluster') || null, categories: url.searchParams.getAll('category'), on: url.searchParams.getAll('on') }));
     if (url.pathname === '/api/towns') {
       return json(res, 200, await reports.towns({
         country: url.searchParams.get('country') ?? undefined, search: url.searchParams.get('q')?.slice(0, 100),
