@@ -64,7 +64,7 @@ export function advise(soldiers: Soldier[], ips: Ip[], fleet: Schedule | null, s
     if (others.length && w.weekDone >= LIMITS.enoughToJudge && rate < usual * LIMITS.yield) {
       return say('good', 'does its work', `${found}, while the others find ${Math.round(usual)}. That depends on the towns it gets.`);
     }
-    return say('good', 'is doing well', `${found}${w.dayFailed ? recovered ? `. It failed ${w.dayFailed} times earlier, and its last ${w.sinceFailure} searches all worked` : `, ${w.dayFailed} failed today` : ', nothing failed today'}.`);
+    return say('good', 'is doing well', `${found}${w.dayFailed ? recovered ? `. It failed ${w.dayFailed === 1 ? 'once' : `${w.dayFailed} times`} earlier, and its last ${w.sinceFailure} searches all worked` : `, ${w.dayFailed} failed today` : ', nothing failed today'}.`);
   };
   return new Map(soldiers.map((w) => [w.name, judge(w)]));
 }

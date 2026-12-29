@@ -204,7 +204,7 @@ function report(s) {
   const run = (w) => (w.advice.action ? act(w.advice.action, `${w.advice.button}: ${w.name}`, w.advice.action.action === 'worker' ? { ...w.advice.action, paused: !w.advice.action.paused } : undefined) : w.advice.button === 'Repair' ? repair(w) : soldierPlan(w.name));
   const sorted = [...s.workers].sort((a, b) => ORDER.indexOf(a.advice.verdict) - ORDER.indexOf(b.advice.verdict));
   const bad = sorted.filter((w) => ['burdened', 'lacking'].includes(w.advice.verdict)).length;
-  return panel('Fleet advice', bad ? `${plural(bad, 'soldier needs', 'soldiers need')} something` : 'Nobody needs anything now', el('ul', { className: 'advice' }, sorted.slice(0, 8).map((w) => el('li', { data: { key: w.name } }, avatar(w.name),
+  return panel('Fleet advice', bad ? `${plural(bad, 'soldier needs', 'soldiers need')} something` : 'Nobody needs anything now', el('ul', { className: 'advice' }, sorted.map((w) => el('li', { data: { key: w.name } }, avatar(w.name),
     el('div', { className: 'who wrap' }, el('strong', {}, `${w.name} ${w.advice.title}`), el('span', { className: 'sub' }, `${w.advice.detail} ${w.advice.todo}`)),
     w.advice.button ? button(w.advice.button, () => run(w), { 'aria-label': `${w.advice.button} ${w.name}` }) : verdict(w)))));
 }
@@ -241,7 +241,8 @@ function draw() {
     matching.length > PAGE && pager(view.page, matching.length, PAGE, (n) => { view.page = n; draw(); }, 'soldier'),
     !matching.length && view.filter !== 'all' && el('p', { className: 'sub center' }, 'No soldier is in this state.'),
     s.workers.length > 0 && report(s),
-    el('div', { className: 'three' }, limits(s),
+    limits(s),
+    el('div', { className: 'halves' },
       panel('The General', 'Gives the orders and keeps the data', el('div', { className: 'stack' }, m ? meters(m) : el('p', { className: 'sub' }, 'Health is not known yet.'), facts([['Searches today', `${number(used)} of ${number(s.capacity)}`], ['Soldiers', number(s.workers.length)]]), button([icon('bolt'), 'Plan ahead'], () => planAhead()))),
       panel('Field log', 'What happened last', stream([...s.events].reverse().map((e) => `${plain(e.message)} (${ago(e.at, s.now)})`), 'Field log'))));
 }
