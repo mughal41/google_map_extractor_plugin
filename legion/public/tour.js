@@ -26,10 +26,11 @@ const TOUR = {
   categories: { name: 'Categories', steps: [
     [inPage('categories', '.ideas'), 'Ideas from your own data', 'What to collect next, worked out from the places found so far.'],
     [inPage('categories', '.clusters'), 'Clusters', 'A cluster groups categories, such as everything about health. Its switch turns all of them on or off for the whole fleet. Give to… lets chosen soldiers do it first.'],
-    [inPage('categories', '.board'), 'What is searched, and when', 'Switched-on categories are searched from left to right, top to bottom. Drag a card to change that order. The server button on a card gives it to chosen soldiers.'],
+    [inPage('categories', '.board'), 'What is searched, and when', 'In each town, all switched-on categories are searched from left to right, top to bottom. Then the next town starts. Drag a card to change that order. The server button on a card gives it to chosen soldiers.'],
     [action, 'Add a category', 'Type anything you would type into Google Maps, such as car washes.'] ] },
   schedule: { name: 'Schedule', steps: [
     [card('schedule', 'Plans'), 'Plans', 'A plan says what is collected first, where and when. Some are ready-made. Choose soldiers sets who follows it, and New plan makes your own.'],
+    [card('schedule', 'Next searches'), 'What is searched next', 'The fleet finishes every switched-on category in one town, then goes to the next town.'],
     [card('schedule', 'Country timeline'), 'What comes when', 'When each country should start and finish. It is worked out again whenever a soldier, limit or category changes.'],
     [card('schedule', 'Soldiers today'), 'Who works when', 'Plan shows what one soldier does and lets you change it. Working hours sets the hours of the fleet, for example only at night.'] ] },
   data: { name: 'Data', steps: [

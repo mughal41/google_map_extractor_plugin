@@ -91,8 +91,6 @@ function ideas(s) {
   const nearly = rows.filter((r) => r.missing.length && r.share >= .3).sort((a, b) => b.share - a.share)[0];
   if (nearly) found.push({ id: `whole-${nearly.k.id}-${nearly.missing.length}`, icon: 'layers', text: `Complete ${nearly.k.name}`, why: `${nearly.mine.length - nearly.missing.length} of its ${nearly.mine.length} categories are on. The others (${nearly.missing.map((c) => title(c.query)).join(', ')}) add ${days(nearly.missing.reduce((n, c) => n + left(c), 0))} in ${where}.`, label: 'Switch them on',
     run: () => { const ids = nearly.missing.map((c) => c.id); return act({ action: 'categories-enable', on: ids, off: [] }, `${nearly.k.name} is complete`, { action: 'categories-enable', on: [], off: ids }); } });
-  const late = s.categories.filter((c) => c.enabled && c.tier === 1);
-  if (late.length > 12) found.push({ id: 'many-first', icon: 'sliders', text: 'Move some categories out of Essentials', why: `${late.length} are collected first, so every town takes long before the next one starts.`, label: 'Look', run: () => document.querySelector('.board').scrollIntoView({ behavior: 'smooth' }) });
   const hidden = new Set(JSON.parse(localStorage.getItem(DISMISSED) ?? '[]'));
   return found.filter((x) => !hidden.has(x.id)).slice(0, 3);
 }

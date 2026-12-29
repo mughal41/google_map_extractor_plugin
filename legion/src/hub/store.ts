@@ -52,12 +52,12 @@ export const categoryRows = async (db: pg.Pool | Tx): Promise<CategoryRow[]> =>
 
 /** One category in one town. */
 export type Unit = { area_id: number; category: string; planned: boolean };
-/** What is left, in the order it is collected: group by group, town by town, category by category. */
+/** What is left, in the order it is collected: town by town, and in each town group by group, category by category. */
 const unfinishedUnits = async (db: pg.Pool | Tx, categories: CategoryRow[], where: string, first: string, values: unknown[]): Promise<Unit[]> => (await db.query<Unit>(
   `select a.id as area_id, c.id as category, u.area_id is not null as planned
    from areas a cross join unnest($1::text[], $2::int[]) with ordinality as c(id, tier, n)
         left join units u on u.area_id = a.id and u.category = c.id
-   where a.within is null and u.finished is not true and ${where} order by ${first} c.tier, a.id, c.n limit 50`,
+   where a.within is null and u.finished is not true and ${where} order by ${first} a.id, c.tier, c.n limit 50`,
   [categories.map((c) => c.id), categories.map((c) => c.tier), ...values])).rows;
 const COUNTRY_ORDER = 'select name from countries where not skipped order by prioritized desc nulls last, position';
 
@@ -585,7 +585,7 @@ export class Store {
     return Boolean(rowCount);
   }
 
-  /** Prioritized towns first, then country by country: the first group in every town, largest town first, then the next group. */
+  /** Prioritized towns first, then country by country: every switched-on category in the largest town, then in the next town. */
   async #leaseNext(tx: Tx, worker: Worker) {
     const categories = (await categoryRows(tx)).filter((c) => c.enabled);
     const lease = async (candidates: Unit[]) => {

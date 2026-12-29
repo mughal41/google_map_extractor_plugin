@@ -31,7 +31,7 @@ const where = (plan, now) => (plan.focus ? `${plan.focus} first, then country by
 const when = (plan, s) => (plan.schedule ? hoursText(plan.schedule) : `${hoursText(s.schedule)}, like the fleet`);
 const short = (plan, s) => [firstOf(plan, s).length ? some(firstWords(plan, s), 2) : 'Everything', plan.focus && `in ${plan.focus}`, plan.schedule && hoursText(plan.schedule)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
 /** The whole plan in a sentence or two, for its card. */
-const summary = (plan, s) => [firstOf(plan, s).length ? `${title(some(firstWords(plan, s), 2))} first, then the rest` : 'Every category, one after the other', plan.focus ? `Starts in ${plan.focus}` : !plan.id && 'Country by country', plan.schedule && `Works ${hoursText(plan.schedule)}`].filter(Boolean).join('. ');
+const summary = (plan, s) => [firstOf(plan, s).length ? `${title(some(firstWords(plan, s), 2))} first, then the rest` : 'Every category in one town, then the next town', plan.focus && `Starts in ${plan.focus}`, plan.schedule && `Works ${hoursText(plan.schedule)}`].filter(Boolean).join('. ');
 
 const line = (name, label, text) => el('li', { data: { key: label } }, icon(name), el('div', { className: 'who' }, el('span', { className: 'sub' }, label), el('strong', {}, text)));
 const story = (plan, s, now) => [line('layers', 'What', what(plan, s)), line('places', 'Where', where(plan, now)), line('clock', 'When', when(plan, s))];

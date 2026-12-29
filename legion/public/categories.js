@@ -73,7 +73,7 @@ export function render(root, s) {
     clusters(s),
     el('div', { className: 'board' }, s.groups.map((g, i) => {
       const mine = s.categories.filter((c) => c.tier === g.tier);
-      return el('section', { className: 'card column', data: { key: `group-${g.tier}` } }, el('div', { className: 'card-head' }, el('div', {}, el('h2', {}, g.name), el('p', { className: 'sub' }, ['Collected first', 'Then these', 'Then these', 'Collected last'][i])), chip(mine.some((c) => c.enabled) ? 'on' : '', `${mine.filter((c) => c.enabled).length} on`)),
+      return el('section', { className: 'card column', data: { key: `group-${g.tier}` } }, el('div', { className: 'card-head' }, el('div', {}, el('h2', {}, g.name), el('p', { className: 'sub' }, ['First in each town', 'Then these', 'Then these', 'Last in each town'][i])), chip(mine.some((c) => c.enabled) ? 'on' : '', `${mine.filter((c) => c.enabled).length} on`)),
         el('ul', { className: 'cats', data: { tier: g.tier } }, mine.map((c) => card(c, s))));
     })));
 }

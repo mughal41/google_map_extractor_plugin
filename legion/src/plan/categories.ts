@@ -6,7 +6,6 @@ export interface Category {
   query: string;
 }
 
-/** The groups. A group is finished in every town of a country before the next one starts. */
 /** Clusters every new Legion starts with. They switch nothing on; they only group. */
 export const FIRST_CLUSTERS = [
   { id: 'everyday', name: 'Everyday mix', categories: ['banks', 'atms', 'supermarkets', 'gyms', 'bakeries', 'hotels'] },
@@ -22,6 +21,7 @@ export const FIRST_PLANS = [
   { id: 'night', name: 'Night shift', cluster: null, schedule: { days: [0, 1, 2, 3, 4, 5, 6], from: 22, to: 6 } },
 ];
 
+/** The groups. In each town they are collected in this order, all of them before the next town starts. */
 export const GROUPS: Record<Category['tier'], string> = {
   1: 'Essentials',
   2: 'Daily life',

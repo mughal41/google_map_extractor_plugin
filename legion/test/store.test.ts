@@ -166,7 +166,7 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     assert.equal((await country('Pakistan')).skipped, false, 'prioritizing brings it back');
   });
 
-  test('choosing more groups or larger towns changes the plan; essentials still come first', async () => {
+  test('choosing more groups or larger towns changes the plan; in each town essentials come first', async () => {
     const a = await worker('a');
     const before = await country('Pakistan');
     await store.setSmallestTown(5000);
@@ -175,12 +175,23 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     assert.equal(after.towns, 2);
     assert.ok(after.searches > before.searches);
     const first = await claim(a);
-    assert.equal(first.query, 'hospitals');
+    assert.deepEqual([first.city, first.query], ['Lahore', 'hospitals']);
     await finishArea(first);
-    assert.equal((await claim(a)).query, 'hospitals');
+    const second = await claim(a);
+    assert.deepEqual([second.city, second.query], ['Lahore', 'restaurants']);
+  });
+
+  test('a category switched on later is collected in the current town, before the next town starts', async () => {
+    const a = await worker('a');
     await finishArea(await claim(a));
-    const third = await claim(a);
-    assert.deepEqual([third.city, third.query], ['Lahore', 'restaurants']);
+    const next = await claim(a);
+    assert.equal(next.city, 'Quetta');
+    await finish(a, next, []);
+    await store.enableCategories(['restaurants', 'gyms'], []);
+    const seen: string[] = [];
+    for (let job = await claim(a); seen.length < 3; job = await claim(a)) { seen.push(`${job.city} ${job.query}`); await finishArea(job); }
+    assert.deepEqual(seen.slice(0, 2), ['Lahore restaurants', 'Lahore gyms'], 'also in towns that were finished');
+    assert.ok(seen[2]!.startsWith('Quetta'));
   });
 
   test('twenty workers claiming at once all get different jobs', async () => {

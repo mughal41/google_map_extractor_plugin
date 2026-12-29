@@ -1,4 +1,4 @@
-import { $, act, api, avatar, button, el, fill, flag, icon, number, openDialog, panel, plural, segments, span, stat, strip } from './dom.js';
+import { $, act, api, avatar, button, el, fill, flag, icon, number, openDialog, panel, plural, segments, span, stat, strip, title } from './dom.js';
 import { picker } from './controls.js';
 import { planAhead } from './fleet.js';
 import { loadCountries } from './places.js';
@@ -10,6 +10,7 @@ const SECONDS_PER_SEARCH = 75;
 let root;
 let status;
 let countries = [];
+let coming = [];
 let range = null;
 
 export const hour = (h) => new Date(2000, 0, 1, h % 24).toLocaleTimeString([], { hour: 'numeric' });
@@ -76,6 +77,14 @@ function campaign() {
     }));
 }
 
+/** The order in plain sight, for soldiers without a plan of their own. */
+function upcoming() {
+  const on = status.categories.filter((c) => c.enabled).length;
+  return panel('Next searches', `On the standard plan, the fleet finishes ${on === 1 ? 'the switched-on category' : `all ${on} switched-on categories`} in one town, then goes to the next town.`,
+    el('ol', { className: 'upcoming' }, coming.map((n, i) => el('li', { data: { key: `${n.town}${n.category}` } }, el('span', { className: `tile${i ? '' : ' solid'}` }, i + 1),
+      el('div', { className: 'who' }, el('strong', {}, title(n.category)), el('span', { className: 'sub' }, `${n.town.split(',')[0]}, ${plural(n.left, 'search', 'searches')} left`))))));
+}
+
 function duty(w) {
   const s = w.schedule ?? status.schedule;
   const today = !s || s.days.includes(status.day);
@@ -100,6 +109,7 @@ function draw() {
       stat('target', 'Now', current?.name ?? 'Finished', current?.days != null ? `done in ${span(current.days)}` : 'no date yet'),
       stat('globe', 'Then', s.next.find((n) => n.name !== current?.name)?.name ?? 'Nothing', 'Prioritize another to change this')),
     plansPanel(s),
+    coming.length > 0 && upcoming(),
     panel('Country timeline', 'When each country starts and finishes, at today\'s limits and hours', el('div', {}, campaign()),
       el('div', { className: 'head-tools' }, button([icon('bolt'), 'Plan ahead'], () => planAhead(status), { id: 'plan-ahead', data: { tip: 'Plan ahead\nSee how much sooner countries finish with more VPSs' } }), segments('Time range', SPANS, range, (n) => { range = n; draw(); }))),
     panel('Soldiers today', 'Who works when. The line marks the time now.', el('div', { className: 'gantt duty' }, el('div', { className: 'gantt-head sub' }, el('span', {}), el('div', {}, [0, 4, 8, 12, 16, 20].map((h) => el('span', {}, hour(h)))), el('span', {})), s.workers.map(duty)),
@@ -109,5 +119,5 @@ function draw() {
 export function render(container, s) {
   root = container;
   status = s;
-  loadCountries().then((all) => { countries = all; draw(); });
+  Promise.all([loadCountries(), api('/api/coverage')]).then(([all, next]) => { countries = all; coming = next.coming; draw(); });
 }
