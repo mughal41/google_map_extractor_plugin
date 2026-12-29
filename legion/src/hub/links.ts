@@ -129,7 +129,9 @@ const LXD_PROBE = `${HAS_LXD}
 main() {
   systemd-detect-virt -c 2>/dev/null | grep -v none | sed 's/^/inside=/'
   has_lxd || { command -v lxc-ls >/dev/null && echo classic=1; return 0; }
-  if ! timeout 60 lxc query /1.0 >/dev/null 2>&1; then echo lxd=broken; return 0; fi
+  if ! said=$(timeout 60 lxc query /1.0 2>&1 >/dev/null); then
+    if snap services lxd.daemon 2>/dev/null | grep -q disabled; then echo lxd=off; else echo lxd=broken; echo "said=$(echo "$said" | tail -1 | cut -c1-200)"; fi; return 0
+  fi
   echo "lxd=$(lxc version 2>/dev/null | awk '/^Server version/{print $3}')"
   echo "others=$(lxc list -c n -f csv | grep -cvx ${CONTAINER})"
   if lxc info ${CONTAINER} >/dev/null 2>&1; then [ "$(mark)" = worker ] && echo own=1 || echo taken=1; fi
@@ -170,9 +172,14 @@ const DELETE_CONTAINER = `${HAS_LXD}
 main() { if [ "$(mark)" = worker ]; then lxc delete --force ${CONTAINER}; fi; }
 main </dev/null`;
 
+/** Lets a user other than root use sudo without a password, which the General cannot type. Goes away with the worker. */
+const SUDOERS = '/etc/sudoers.d/90-legion';
+// With -k, sudo does not count a password that was typed a moment ago.
+const ALLOW_SUDO = `[ "$(id -u)" = 0 ] || sudo -kn true 2>/dev/null || { echo "$(id -un) ALL=(ALL) NOPASSWD:ALL" | sudo tee ${SUDOERS} >/dev/null && sudo chmod 440 ${SUDOERS}; }`;
+
 /** The same cleaning for a person to paste on a VPS that the General cannot reach. The scripts hold no single quote. */
 export const cleanByHand = (link: { container?: boolean }): string =>
-  `${link.container ? `sudo /snap/bin/lxc delete --force ${CONTAINER}` : `sudo sh -c '${RETIRE.trim()}'`}\nsed -i '/ legion-general$/d' ~/.ssh/authorized_keys`;
+  `${link.container ? `sudo /snap/bin/lxc delete --force ${CONTAINER}` : `sudo sh -c '${RETIRE.trim()}'`}\nsed -i '/ legion-general$/d' ~/.ssh/authorized_keys\nsudo rm -f ${SUDOERS}`;
 
 const fields = (text: string) => new Map([...text.matchAll(/^(\w+)=(.*)$/gm)].map((m) => [m[1]!, m[2]!.trim()]));
 
@@ -198,9 +205,9 @@ export class Links {
     return this.#publicKey;
   }
 
-  /** The one command a person runs on the VPS. It also prints the fingerprint to compare. */
+  /** The one command a person runs on the VPS, as any user. It also prints the fingerprint to compare. */
   async command(): Promise<string> {
-    return `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${await this.publicKey()}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`;
+    return `mkdir -p ~/.ssh && chmod 700 ~/.ssh && echo '${await this.publicKey()}' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && { ${ALLOW_SUDO}; }; ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`;
   }
 
   task(id: string): Task | null { return this.#tasks.get(id) ?? null; }
@@ -236,7 +243,8 @@ export class Links {
         const key = (await this.publicKey()).split(' ')[1]!;
         const pin = await this.#pin(name, link);
         await this.#script(link, pin, link.container ? DELETE_CONTAINER : RETIRE, true);
-        await this.#script(link, pin, `sed -i '\\#${key}#d' ~/.ssh/authorized_keys`);
+        // Last, because after this the General has no way in.
+        await this.#script(link, pin, `${link.user === 'root' ? '' : 'sudo -n '}rm -f ${SUDOERS}\nsed -i '\\#${key}#d' ~/.ssh/authorized_keys`);
         cleaned = true;
       } catch (error) {
         if (!anyway) { await this.sync(); return { removed: false, cleaned, problem: (error as Error).message, byHand: cleanByHand(link) }; }
@@ -334,7 +342,7 @@ export class Links {
       return `Logged in as ${target.user}`;
     });
     await this.#step(task, 'admin', async () => {
-      if (info.get('uid') !== '0' && info.get('sudo') !== '1') throw new StepError(`${target.user} cannot use sudo without a password. Use root, or allow it for this user.`);
+      if (info.get('uid') !== '0' && info.get('sudo') !== '1') throw new StepError(`${target.user} cannot use sudo without a password. Go back a step, and run the command there again as ${target.user}: it allows this. If it fails, use root.`);
       return info.get('uid') === '0' ? 'Is root' : 'Can use sudo';
     });
     await this.#step(task, 'system', async () => {
@@ -364,7 +372,8 @@ export class Links {
       const lxd = fields(await this.#script(target, pin, LXD_PROBE, true));
       const others = Number(lxd.get('others') ?? 0);
       if (lxd.get('taken')) throw new StepError(`It already has a container called ${CONTAINER} that Legion did not make. Rename that one first.`);
-      if (lxd.get('lxd') === 'broken') throw new StepError('LXD is installed, but does not answer. Run "sudo snap restart lxd" on the VPS, then check again.');
+      if (lxd.get('lxd') === 'broken') throw new StepError(`LXD is installed, but does not answer${lxd.get('said') ? `: ${lxd.get('said')}` : ''}. "sudo snap logs lxd" on the VPS shows more.`);
+      if (lxd.get('lxd') === 'off') throw new StepError('LXD is there, but switched off. Turn it on with "sudo snap start --enable lxd" on the VPS, then check again. Containers it already has may start with it.');
       if (lxd.get('own')) return `LXD ${lxd.get('lxd')} is there, and so is Legion’s container, which is used again`;
       if (lxd.get('lxd')) return `LXD ${lxd.get('lxd')} is there already. ${others ? `Its ${others === 1 ? 'other container stays' : `${others} other containers stay`} as ${others === 1 ? 'it is' : 'they are'}.` : 'It has no other containers.'}`;
       if (diskMb < 4500) throw new StepError('LXD is not there yet, and with it Legion needs 4.5 GB of free disk.');

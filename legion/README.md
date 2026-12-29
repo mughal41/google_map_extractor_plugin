@@ -38,6 +38,7 @@ The same from a terminal on the General (`lxc exec legion-general -- legion ...`
 | `legion pause [soldier]`, `legion resume [soldier]` | Whole fleet, or one soldier |
 | `legion limit <egress> 200` | Daily searches for one IP |
 | `legion export --day 2026-12-28 --soldier Viper > places.csv` | Places; also `--country PK`, `--category pharmacies` |
+| `legion import --check < old.csv` | Take over CSV files of the old extractor. Without `--check` it saves them. Never replaces what Legion has |
 | `legion export searches --day 2026-12-28 > searches.csv` | What was searched, by whom |
 
 ## Enlisting a VPS
@@ -45,7 +46,7 @@ The same from a terminal on the General (`lxc exec legion-general -- legion ...`
 Needs Ubuntu or Debian, SSH, and root or a user with passwordless sudo. On the Soldiers page choose **Enlist a VPS**, or:
 
 ```bash
-legion vps key                          # prints a command: run it on the VPS, it lets the General in
+legion vps key                          # prints a command: run it on the VPS as root or a user with sudo, it lets the General in
 legion vps check 203.0.113.7            # reachable, admin rights, memory, Google; changes nothing
 legion vps add Falcon 203.0.113.7       # installs everything and starts it
 legion vps repair Falcon                # installs again, which also updates it

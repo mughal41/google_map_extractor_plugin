@@ -10,7 +10,7 @@ import { sendToPhone, type AlertMonitor } from './alerts.ts';
 import { SHORTEST_PASSWORD, type Auth } from './auth.ts';
 import { backupState, type Backups } from './backup.ts';
 import { scheduleSchema } from '../plan/schedule.ts';
-import { nextCallSign, rankOf } from '../plan/soldiers.ts';
+import { freeCallSigns, nextCallSign, rankOf } from '../plan/soldiers.ts';
 import { targetSchema, type Links } from './links.ts';
 import { exportCsv, exportName, exportRuns, Reports, type DataFilter } from './reports.ts';
 import { StaleLeaseError, type Store } from './store.ts';
@@ -330,7 +330,7 @@ export function createHub(store: Store, options: { auth?: Auth | undefined; back
     }
     if (url.pathname === '/api/control') return control(req, res);
     if (url.pathname === '/api/countries') return json(res, 200, await reports.countries());
-    if (url.pathname === '/api/link') return json(res, 200, { command: await linking().command() });
+    if (url.pathname === '/api/link') return json(res, 200, { command: await linking().command(), callSigns: freeCallSigns(await store.workerNames()) });
     if (url.pathname === '/api/task') {
       const task = linking().task(url.searchParams.get('id') ?? '');
       if (!task) throw new HttpError(404, 'This task is gone, because the hub was restarted. Start again.');

@@ -10,13 +10,15 @@ const RANKS: readonly (readonly [number, string])[] = [
   [50_000, 'Commander'], [10_000, 'Captain'], [2_000, 'Lieutenant'], [500, 'Sergeant'], [100, 'Corporal'], [10, 'Private'], [0, 'Recruit'],
 ];
 
-export function nextCallSign(taken: readonly string[]): string {
+/** Every call sign nobody has yet. Once all are taken they come again with a number. */
+export function freeCallSigns(taken: readonly string[]): string[] {
   const used = new Set(taken.map((name) => name.toLowerCase()));
   for (let round = 1; ; round += 1) {
-    const free = CALL_SIGNS.map((name) => (round === 1 ? name : `${name}-${round}`)).find((name) => !used.has(name.toLowerCase()));
-    if (free) return free;
+    const free = CALL_SIGNS.map((name) => (round === 1 ? name : `${name}-${round}`)).filter((name) => !used.has(name.toLowerCase()));
+    if (free.length) return free;
   }
 }
+export const nextCallSign = (taken: readonly string[]): string => freeCallSigns(taken)[0]!;
 
 export function rankOf(searches: number): { rank: string; next: { rank: string; at: number } | null } {
   const i = RANKS.findIndex(([at]) => searches >= at);

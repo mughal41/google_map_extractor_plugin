@@ -8,7 +8,7 @@ export interface City { name: string; state: string; population: number; lat: nu
 let cache: Record<string, City[]> | undefined;
 
 /** Bundled GeoNames list (CC BY 4.0): towns with 500+ people, largest first per country. */
-function allCities(): Record<string, City[]> {
+export function allCities(): Record<string, City[]> {
   cache ??= JSON.parse(gunzipSync(readFileSync(new URL('./places.json.gz', import.meta.url))).toString('utf8')) as Record<string, City[]>;
   return cache;
 }

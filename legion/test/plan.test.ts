@@ -136,6 +136,7 @@ test('the cleaning to paste by hand suits how the worker was installed', () => {
   assert.match(cleanByHand({ container: true }), /^sudo \/snap\/bin\/lxc delete --force legion-worker\n/);
   const direct = cleanByHand({});
   assert.doesNotMatch(direct, /lxc/);
+  assert.match(direct, /90-legion$/);
   assert.equal(direct.split("'").length, 5, 'a quote inside the script would end it early');
 });
 

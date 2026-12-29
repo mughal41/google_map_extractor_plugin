@@ -20,6 +20,8 @@ On the master:
   limit <egress> <searches-per-day>
   export [--day 2026-12-31] [--soldier Viper] [--country PK] [--category pharmacies] > places.csv
   export searches [--day …] [--soldier …] > searches.csv
+  import [--check] < old-extractor.csv          take over places of the old extractor; only fills gaps, and
+                                                --check only counts, changing nothing
   password                                      set the dashboard password, also when it is forgotten
   backup                                        make a backup now
   backup connect                                choose the Backblaze bucket
@@ -42,7 +44,7 @@ const { positionals: [command, ...args], values } = parseArgs({
   allowPositionals: true,
   options: {
     egress: { type: 'string' }, country: { type: 'string' }, category: { type: 'string' }, day: { type: 'string' }, soldier: { type: 'string' },
-    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false }, direct: { type: 'boolean', default: false }, anyway: { type: 'boolean', default: false },
+    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false }, direct: { type: 'boolean', default: false }, anyway: { type: 'boolean', default: false }, check: { type: 'boolean', default: false },
   },
 });
 
@@ -238,6 +240,19 @@ async function master(): Promise<void> {
         if (values.day && !/^\d{4}-\d\d-\d\d$/.test(values.day)) throw new Error('Write the day as 2026-12-31');
         const filter = { day: values.day, worker: values.soldier, category: values.category, country: values.country };
         await pipeline(args[0] === 'searches' ? exportRuns(pool, filter) : exportCsv(pool, filter), process.stdout);
+        break;
+      }
+      case 'import': {
+        const { importPlaces, readOldPlaces } = await import('./hub/import.ts');
+        const { text } = await import('node:stream/consumers');
+        if (process.stdin.isTTY) throw new Error('Pass the files in: cat *.csv | legion import');
+        const { places, rows, unusable } = readOldPlaces(await text(process.stdin));
+        if (!places.length) throw new Error('No places of the old extractor in there. Nothing was changed.');
+        const done = await importPlaces(pool, places, values.check);
+        const n = (value: number) => value.toLocaleString('en');
+        console.log(`${n(rows)} lines, ${n(places.length)} different places${unusable ? `, ${n(unusable)} lines without a usable place left out` : ''}.`);
+        console.log(`${n(places.filter((p) => p.phone).length)} have a phone number, ${n(places.filter((p) => p.address).length)} an address.`);
+        console.log(values.check ? `Would add ${n(done.added)}; ${n(done.known)} are known already. Nothing was changed.` : `Added ${n(done.added)}. ${n(done.known)} were known already and only had gaps filled.`);
         break;
       }
       case 'password': {
