@@ -66,7 +66,7 @@ nav a[aria-current] { background: var(--solid); border-color: var(--line); color
 .rows { display: grid; gap: 8px; } .rows > li { display: flex; align-items: center; gap: 12px; background: var(--solid); border-radius: 13px; padding: 10px 12px; min-width: 0; }
 .who { flex: 1; min-width: 0; } .who > strong, .who > .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .who.wrap, .who.wrap > * { white-space: normal; overflow-wrap: anywhere; }
 .rows .track { flex: 1.3; } .when { white-space: nowrap; } .rule-when { text-align: right; max-width: 190px; } #overview .rows .chip { min-width: 62px; justify-content: center; }
-.levels, .limits { display: grid; gap: 15px; } .levels li { display: grid; grid-template-columns: 1fr auto; gap: 6px; } .levels .bar { grid-column: 1 / -1; } .levels li > span::first-letter { text-transform: uppercase; } .limits li { display: grid; gap: 9px; }
+.levels, .limits { display: grid; gap: 15px; } .levels li { display: grid; grid-template-columns: 1fr auto; gap: 6px; } .levels .bar { grid-column: 1 / -1; } .levels .link { justify-self: start; min-height: 0; margin-left: -7px; padding-top: 0; padding-bottom: 0; } .levels li > span::first-letter { text-transform: uppercase; } .limits li { display: grid; gap: 9px; }
 
 .ring { position: relative; width: 168px; margin: 4px auto 0; } .ring svg { display: block; } .ring > div { position: absolute; inset: 0; display: grid; align-content: center; text-align: center; } .ring strong { font-size: 28px; font-weight: 700; letter-spacing: -.02em; }
 .rail, .arc { fill: none; stroke-width: 11; stroke: var(--rail); } .arc { stroke: var(--blue); stroke-linecap: round; }
