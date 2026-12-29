@@ -5,6 +5,7 @@ import type pg from 'pg';
 import { createPool, migrate } from '../src/hub/db.ts';
 import { foundUnder, importPlaces, readOldPlaces } from '../src/hub/import.ts';
 import { townAt } from '../src/plan/towns.ts';
+import { Reports } from '../src/hub/reports.ts';
 import { Store } from '../src/hub/store.ts';
 import { CATEGORIES } from '../src/plan/categories.ts';
 import { planWorld } from '../src/plan/cities.ts';
@@ -84,5 +85,17 @@ describe('saving', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' }
     assert.deepEqual([b.found_by, b.unvisited], ['Import', true]);
     assert.deepEqual((await pool.query('select category from place_categories where place_id = $1', [B])).rows, [{ category: 'pharmacies' }]);
     assert.equal((await pool.query('select 1 from jobs')).rowCount, 0);
+  });
+
+  test('countries, towns and the Data page count imported places', async () => {
+    await pool.query('truncate places cascade');
+    await importPlaces(pool, readOldPlaces(file(row(A), row(B))).places);
+    const reports = new Reports(pool);
+    const [pakistan] = await reports.countries();
+    assert.deepEqual([pakistan!.name, pakistan!.places, pakistan!.done], ['Pakistan', 2, 0]);
+    assert.deepEqual((await reports.towns({ country: 'Pakistan' })).towns.map((t) => [t.name, t.places]), [['Lahore', 2]]);
+    const data = await reports.data({ worker: 'Import' });
+    assert.deepEqual([data.imported.places, data.total, data.soldiers.length], [2, 2, 0]);
+    assert.equal((await reports.data({ day: '2020-01-01' })).imported.places, 0);
   });
 });

@@ -4,6 +4,7 @@ import { backupState } from './backup.ts';
 import { GROUPS } from '../plan/categories.ts';
 import { dailyCapacity, hoursPerDay, isOpen, type Schedule } from '../plan/schedule.ts';
 import { BASE_ZOOM } from '../plan/tiles.ts';
+import { codeOf } from '../plan/towns.ts';
 import type { Host } from '../protocol.ts';
 import { advise, type Advice } from './advice.ts';
 import { categoryRows, fleetSchedule, RULES, smallestTown, unitsInOrder, type CategoryRow, type Plan, type Preference } from './store.ts';
@@ -96,15 +97,18 @@ export class Reports {
   /** Every country in the order it will be collected. `smallest` tries out another town size. */
   async countries(smallest?: number): Promise<CountryRow[]> {
     const [minPopulation, categories] = [smallest ?? await smallestTown(this.#pool), (await categoryRows(this.#pool)).filter((c) => c.enabled)];
-    const [sizes, capacity, countries, progress] = await Promise.all([
+    const [sizes, capacity, countries, progress, found] = await Promise.all([
       this.#countrySizes(minPopulation), this.#capacity(),
       this.#all<{ name: string; prioritized: boolean; skipped: boolean }>('select name, prioritized is not null as prioritized, skipped from countries order by skipped, countries.prioritized desc nulls last, position'),
-      this.#all<{ country: string; extra: number; done: number; failed: number; active: number; places: number }>(
+      this.#all<{ country: string; extra: number; done: number; failed: number; active: number }>(
         `select a.country, count(*) filter (where j.z > $2) as extra, count(*) filter (where j.status = 'done') as done,
-                count(*) filter (where j.status = 'failed') as failed, count(*) filter (where j.status = 'leased') as active, coalesce(sum(j.added), 0) as places
+                count(*) filter (where j.status = 'failed') as failed, count(*) filter (where j.status = 'leased') as active
          from jobs j join areas a on a.id = j.area_id where j.category = any($1::text[]) and a.population >= $3 group by a.country`, [categories.map((c) => c.id), BASE_ZOOM, minPopulation]),
+      // Every place there, also the imported ones, which no search has found.
+      this.#all<{ code: string; n: number }>('select country_code as code, count(*) as n from places where country_code is not null group by 1'),
     ]);
     const byCountry = new Map(progress.map((p) => [p.country, p]));
+    const places = new Map(found.map((f) => [f.code, f.n]));
     let before = 0;
     return countries.map((c) => {
       const size = sizes.get(c.name);
@@ -113,7 +117,7 @@ export class Reports {
       const left = Math.max(0, searches - (p?.done ?? 0) - (p?.failed ?? 0));
       const row = {
         name: c.name, prioritized: c.prioritized, skipped: c.skipped, active: Boolean(p?.active),
-        towns: size?.towns ?? 0, people: size?.people ?? 0, searches, done: p?.done ?? 0, failed: p?.failed ?? 0, places: p?.places ?? 0,
+        towns: size?.towns ?? 0, people: size?.people ?? 0, searches, done: p?.done ?? 0, failed: p?.failed ?? 0, places: places.get(codeOf(c.name) ?? '') ?? 0,
         days: capacity ? left / capacity : null, startsIn: capacity && !c.skipped ? before / capacity : null,
       };
       if (!c.skipped) before += left;
@@ -165,15 +169,22 @@ export class Reports {
         `with busy as (
            select area_id, count(*) filter (where z > $4) as extra, count(*) filter (where status = 'done') as done,
                   bool_or(status = 'leased') as active, coalesce(sum(added), 0) as places
-           from jobs where category = any($3::text[]) group by area_id)
-         select a.id, a.name, a.country, a.population as people, case when a.within is not null then o.name end as within,
+           from jobs where category = any($3::text[]) group by area_id),
+         page as (select a.id, a.name, a.country, a.population as people, case when a.within is not null then o.name end as within,
                 o.population >= $5 or o.prioritized is not null as included, o.prioritized is not null as prioritized, coalesce(b.active, false) as active,
-                cardinality(o.tiles) / 2 * $6::int + coalesce(b.extra, 0) as searches, coalesce(b.done, 0) as done, coalesce(b.places, 0) as places
+                cardinality(o.tiles) / 2 * $6::int + coalesce(b.extra, 0) as searches, coalesce(b.done, 0) as done, coalesce(b.places, 0) as places,
+                o.id as owner, row_number() over (order by a.within is null and coalesce(b.active, false) desc, a.within is null and o.prioritized is not null desc, ${filter.country ? '' : 'a.population desc,'} a.id) as row
          from areas a join areas o on o.id = coalesce(a.within, a.id) left join busy b on b.area_id = o.id
          where ${where}
-         order by a.within is null and coalesce(b.active, false) desc, a.within is null and o.prioritized is not null desc, ${filter.country ? '' : 'a.population desc,'} a.id
-         limit ${TOWNS_PER_PAGE} offset $7`,
-        [filter.country ?? null, search, categories, BASE_ZOOM, minPopulation, categories.length, (filter.page ?? 0) * TOWNS_PER_PAGE]),
+         order by row limit ${TOWNS_PER_PAGE} offset $7)
+         select id, name, country, people, within, included, prioritized, active, searches, done,
+                -- Imported places belong to no search, so they count for the town whose squares they lie in.
+                places + (select count(*) from areas t, generate_series(1, cardinality(t.tiles), 2) i, places p
+                          where t.id = page.owner and p.found_by = 'Import'
+                            and p.lng >= t.tiles[i] * 360.0 / $8::float8 - 180 and p.lng < (t.tiles[i] + 1) * 360.0 / $8::float8 - 180
+                            and p.lat <= degrees(atan(sinh(pi() * (1 - 2.0 * t.tiles[i + 1] / $8::float8)))) and p.lat > degrees(atan(sinh(pi() * (1 - 2.0 * (t.tiles[i + 1] + 1) / $8::float8))))) as places
+         from page order by row`,
+        [filter.country ?? null, search, categories, BASE_ZOOM, minPopulation, categories.length, (filter.page ?? 0) * TOWNS_PER_PAGE, 2 ** BASE_ZOOM]),
     ]);
     return { towns, total: count!.n, pageSize: TOWNS_PER_PAGE };
   }
@@ -265,7 +276,7 @@ export class Reports {
     const [from, to] = filter.day ? ['$1::date', '$1::date + 1'] : ['coalesce($1::date, \'-infinity\')', '\'infinity\''];
     const day = [filter.day ?? null];
     const { where, values } = placeFilter(filter);
-    const [soldiers, categories, hourly, places, count] = await Promise.all([
+    const [soldiers, categories, hourly, places, count, imported] = await Promise.all([
       this.#all<{ name: string | null; searches: number; found: number; added: number; first: Date; last: Date; phone: number; website: number; failed: number }>(
         `select j.*, coalesce(p.phone, 0) as phone, coalesce(p.website, 0) as website,
                 (select count(*) from events e where e.worker = j.name and e.level <> 'info' and e.at >= ${from} and e.at < ${to}) as failed
@@ -283,8 +294,9 @@ export class Reports {
         `select place_id as id, name, categories[1] as category, address, city, country_code as country, phone, website, rating, review_count as reviews, hours, amenities, image_url as image, extra, closed, found_by as soldier, first_seen as at
          from places p where ${where} order by first_seen desc, place_id limit ${PLACES_PER_PAGE} offset ${page * PLACES_PER_PAGE}`, values),
       this.#all<{ total: number }>(`select count(*) as total from places p where ${where}`, values),
+      this.#all<{ places: number; phone: number }>(`select count(*) as places, count(phone) as phone from places where found_by = 'Import' and first_seen >= ${from} and first_seen < ${to}`, day),
     ]);
-    return { day: filter.day ?? null, soldiers, categories, hourly, places, total: count[0]!.total, pageSize: PLACES_PER_PAGE };
+    return { day: filter.day ?? null, soldiers, categories, hourly, places, imported: imported[0]!, total: count[0]!.total, pageSize: PLACES_PER_PAGE };
   }
 
   /** Where the fleet goes on: the squares of the map it has searched and has left, and what follows. */

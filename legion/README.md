@@ -22,6 +22,7 @@ The dashboard is at <http://localhost:8700>:
 - **Schedule**: plans, when each country should start, and the working hours. A plan says what is collected first (a
   cluster, a country or both) and when. Some are ready-made, and you can save your own; changing one changes it for all
   its soldiers. Without one, a soldier follows the standard plan: town by town, category by category.
+  **Plan ahead**, next to the country timeline, shows how much sooner countries finish with more VPSs.
 - **Data**: places by day, soldier, category, cluster or feature, with CSV export.
 - **Soldiers**: health, advice, each soldier's plan and next searches, daily limits, and enlisting a VPS.
 - **Alerts**: open problems, what Legion did about them, and phone alerts through ntfy.

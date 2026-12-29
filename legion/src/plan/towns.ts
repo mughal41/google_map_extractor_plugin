@@ -35,4 +35,5 @@ export function townAt(lat: number, lng: number): Town | null {
   return best;
 }
 
-export const countryCode = (town: Town | null): string | null => (town && COUNTRY_CODES[town.country]?.toUpperCase()) ?? null;
+export const codeOf = (country: string): string | null => COUNTRY_CODES[country]?.toUpperCase() ?? null;
+export const countryCode = (town: Town | null): string | null => town && codeOf(town.country);

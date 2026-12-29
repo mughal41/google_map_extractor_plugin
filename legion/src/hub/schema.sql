@@ -150,6 +150,7 @@ create table if not exists places (
 );
 create index if not exists places_position on places (lat, lng);
 create index if not exists places_first_seen on places (first_seen);
+create index if not exists places_country on places (country_code);
 
 -- A place found under several categories stays one row in places.
 create table if not exists place_categories (

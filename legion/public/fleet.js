@@ -158,8 +158,7 @@ function changeLimit(e) {
 }
 
 /** Answers "how long would it take with more VPSs?" for the countries at the front of the plan. */
-async function planAhead() {
-  const s = latest;
+export async function planAhead(s = latest) {
   const count = el('output', { className: 'big' });
   const input = slider('plan-ips', 'VPSs with their own IP', { min: 1, max: 50, value: Math.max(1, s.egress.length) }, () => show());
   const rows = el('ul', { className: 'rows plan' }, el('li', { className: 'sub' }, 'Loading the plan…'));
@@ -243,7 +242,7 @@ function draw() {
     !matching.length && view.filter !== 'all' && el('p', { className: 'sub center' }, 'No soldier is in this state.'),
     s.workers.length > 0 && report(s),
     el('div', { className: 'three' }, limits(s),
-      panel('The General', 'Gives the orders and keeps the data', el('div', { className: 'stack' }, m ? meters(m) : el('p', { className: 'sub' }, 'Health is not known yet.'), facts([['Searches today', `${number(used)} of ${number(s.capacity)}`], ['Soldiers', number(s.workers.length)]]), button([icon('bolt'), 'Plan ahead'], planAhead))),
+      panel('The General', 'Gives the orders and keeps the data', el('div', { className: 'stack' }, m ? meters(m) : el('p', { className: 'sub' }, 'Health is not known yet.'), facts([['Searches today', `${number(used)} of ${number(s.capacity)}`], ['Soldiers', number(s.workers.length)]]), button([icon('bolt'), 'Plan ahead'], () => planAhead()))),
       panel('Field log', 'What happened last', stream([...s.events].reverse().map((e) => `${plain(e.message)} (${ago(e.at, s.now)})`), 'Field log'))));
 }
 

@@ -1,5 +1,6 @@
 import { $, act, api, avatar, button, el, fill, flag, icon, number, openDialog, panel, plural, segments, span, stat, strip } from './dom.js';
 import { picker } from './controls.js';
+import { planAhead } from './fleet.js';
 import { loadCountries } from './places.js';
 import { makePlan, planText, plansPanel, soldierPlan } from './plan.js';
 
@@ -99,7 +100,8 @@ function draw() {
       stat('target', 'Now', current?.name ?? 'Finished', current?.days != null ? `done in ${span(current.days)}` : 'no date yet'),
       stat('globe', 'Then', s.next.find((n) => n.name !== current?.name)?.name ?? 'Nothing', 'Prioritize another to change this')),
     plansPanel(s),
-    panel('Country timeline', 'When each country starts and finishes, at today\'s limits and hours', el('div', {}, campaign()), segments('Time range', SPANS, range, (n) => { range = n; draw(); })),
+    panel('Country timeline', 'When each country starts and finishes, at today\'s limits and hours', el('div', {}, campaign()),
+      el('div', { className: 'head-tools' }, button([icon('bolt'), 'Plan ahead'], () => planAhead(status), { id: 'plan-ahead', data: { tip: 'Plan ahead\nSee how much sooner countries finish with more VPSs' } }), segments('Time range', SPANS, range, (n) => { range = n; draw(); }))),
     panel('Soldiers today', 'Who works when. The line marks the time now.', el('div', { className: 'gantt duty' }, el('div', { className: 'gantt-head sub' }, el('span', {}), el('div', {}, [0, 4, 8, 12, 16, 20].map((h) => el('span', {}, hour(h)))), el('span', {})), s.workers.map(duty)),
       button([icon('clock'), `Working hours: ${hoursText(s.schedule).toLowerCase()}`], fleetHours, { id: 'fleet-hours' })));
 }

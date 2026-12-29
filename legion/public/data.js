@@ -69,6 +69,8 @@ export async function openExport() {
   recount();
 }
 
+/** What `found_by` says for places taken over from the old extractor. */
+const IMPORT = 'Import';
 const sum = (rows, key) => rows.reduce((n, r) => n + r[key], 0);
 
 function hours(rows) {
@@ -112,7 +114,7 @@ function places() {
         el('td', { className: 'nowrap' }, p.rating ? el('div', { className: 'who' }, el('strong', {}, p.rating.toFixed(1)), el('span', { className: 'sub' }, p.reviews ? plural(p.reviews, 'review') : 'count not given')) : 'None'),
         el('td', { className: 'nowrap' }, hoursToday(p)?.replace(/, /g, '\n') ?? 'Not given'),
         el('td', {}, el('div', { className: 'labels' }, all.slice(0, 1).map((l) => el('span', { className: 'label-chip' }, l.replace(' accessible', ''))), all.length > 1 && el('span', { className: 'label-chip' }, `+${all.length - 1}`), !all.length && 'None listed')),
-        el('td', { className: 'nowrap' }, el('div', { className: 'who' }, el('span', {}, p.soldier ?? 'Unknown'), el('span', { className: 'sub' }, view.day ? clock(p.at) : new Date(p.at).toLocaleDateString([], { day: 'numeric', month: 'short' })))));
+        el('td', { className: 'nowrap' }, el('div', { className: 'who' }, el('span', {}, p.soldier === IMPORT ? 'Imported' : p.soldier ?? 'Unknown'), el('span', { className: 'sub' }, view.day ? clock(p.at) : new Date(p.at).toLocaleDateString([], { day: 'numeric', month: 'short' })))));
     }))));
 }
 
@@ -120,6 +122,7 @@ function draw() {
   if (!root || !data) return;
   const mine = data.soldiers.filter((s) => !view.worker || s.name === view.worker);
   const [added, searches, found, phone] = ['added', 'searches', 'found', 'phone'].map((k) => sum(mine, k));
+  const imported = !view.worker || view.worker === IMPORT ? data.imported : { places: 0, phone: 0 };
   const at = days.findIndex((d) => d.day === view.day);
   const older = view.day ? (at < 0 ? days.find((d) => d.day < view.day) : days[at + 1]) : null;
   const newer = view.day ? days.filter((d) => d.day > view.day).at(-1) ?? (view.day < today() ? { day: today() } : null) : null;
@@ -127,27 +130,27 @@ function draw() {
   fill(root,
     el('div', { className: 'toolbar card' },
       el('div', { className: 'day-step' }, button(icon('left'), () => change({ day: older.day }), { disabled: !older, 'aria-label': 'Earlier day' }), dayPicker('data-day', view.day, today(), new Map(days.map((d) => [d.day, d.added])), (day) => change({ day })), button(icon('right'), () => change({ day: newer.day }), { disabled: !newer, 'aria-label': 'Later day' })),
-      el('div', {}, picker('data-soldier', 'Soldier', [['', 'The whole fleet'], ...[...new Set([...status.workers.map((w) => w.name), ...data.soldiers.map((s) => s.name).filter(Boolean)])].map((n) => [n, n])], view.worker, (worker) => change({ worker })),
+      el('div', {}, picker('data-soldier', 'Soldier', [['', 'The whole fleet'], ...[...new Set([...status.workers.map((w) => w.name), ...data.soldiers.map((s) => s.name).filter(Boolean)])].map((n) => [n, n]), ...(data.imported.places || view.worker === IMPORT ? [[IMPORT, 'Imported', plural(data.imported.places, 'place')]] : [])], view.worker, (worker) => change({ worker })),
         picker('data-category', 'Category', categoryOptions(), view.category, (category) => change({ category, feature: '' })),
         picker('data-feature', 'Feature', [['', 'Any feature'], ...(features?.labels ?? []).map((l) => [l.label, l.label, plural(l.places, 'place')])], view.feature, (feature) => change({ feature })))),
     el('div', { className: 'stats' },
-      stat('places', 'New places', number(added), `${view.worker || 'the whole fleet'} ${when()}`, { main: true, help: 'Places nobody had found before' }),
+      stat('places', 'New places', number(added + imported.places), imported.places ? `${number(imported.places)} of them imported` : `${view.worker || 'the whole fleet'} ${when()}`, { main: true, help: 'Places that were not in the database before' }),
       stat('search', 'Searches', number(searches), searches ? `${number(Math.round(added / searches))} new places each` : 'none finished', { help: 'Finished searches on Google Maps' }),
       stat('refresh', 'Found again', number(found - added), 'already in the database', { help: 'Searches overlap at town borders and between categories. These places were refreshed, not added twice.' }),
-      stat('phone', 'With a phone number', percent(phone, added), plural(phone, 'place'))),
+      stat('phone', 'With a phone number', percent(phone + imported.phone, added + imported.places), plural(phone + imported.phone, 'place'))),
     el('div', { className: 'two' },
       view.day ? panel('Hour by hour', 'New places in each hour, whole fleet', hours(data.hourly)) : panel('Day by day', 'New places on the last days with work', recentDays()),
       panel('By category', `New places ${when()}, whole fleet`, data.categories.length ? el('ul', { className: 'levels' }, data.categories.slice(0, 5).map((c) => el('li', { data: { tip: `${title(c.query)}\n${plural(c.added, 'new place')}\n${plural(c.searches, 'search', 'searches')}` } }, el('span', {}, title(c.query)), el('strong', {}, number(c.added)), bar(c.query, c.added, most)))) : el('p', { className: 'sub' }, 'Nothing yet.'))),
     panel('By soldier', 'Choose one to see only its places', soldiers(), chip('', plural(data.soldiers.length, 'soldier'))),
     el('section', { className: 'card list-card', data: { key: 'places' } },
-      el('div', { className: 'card-head' }, el('div', {}, el('h2', {}, view.worker ? `Places ${view.worker} found` : 'Places'), el('p', { className: 'sub' }, `${plural(data.total, 'place')} ${when()}, newest first. Choose one for its hours and features.`)),
+      el('div', { className: 'card-head' }, el('div', {}, el('h2', {}, view.worker === IMPORT ? 'Imported places' : view.worker ? `Places ${view.worker} found` : 'Places'), el('p', { className: 'sub' }, `${plural(data.total, 'place')} ${when()}, newest first. Choose one for its hours and features.`)),
         el('label', { className: 'search' }, icon('search'), el('input', { type: 'text', placeholder: 'Name, town or phone', 'aria-label': 'Search these places', value: view.q, oninput: (e) => { const q = e.target.value; clearTimeout(timer); timer = setTimeout(() => change({ q }), 300); } }))),
       places(), pager(view.page, data.total, data.pageSize, (page) => { view.page = page; load(); }, 'place')));
 }
 
 export const head = (s) => {
   const d = view.day && days ? countOf(view.day) : null;
-  return { title: 'Data', sub: view.day ? `${dayName(view.day)}: ${d ? `${plural(d.added, 'new place')} from ${plural(d.searches, 'search', 'searches')}` : 'nothing collected yet'}` : `All days: ${plural(s.places.total, 'place')}`, action: { icon: 'download', label: 'Export CSV', run: openExport } };
+  return { title: 'Data', sub: view.day ? `${dayName(view.day)}: ${d ? `${plural(d.added, 'new place')} from ${plural(d.searches, 'search', 'searches')}` : data?.day === view.day && data.imported.places ? `${plural(data.imported.places, 'place')} imported` : 'nothing collected yet'}` : `All days: ${plural(s.places.total, 'place')}`, action: { icon: 'download', label: 'Export CSV', run: openExport } };
 };
 
 /** The export can be opened from another page, before this one was ever shown. */
