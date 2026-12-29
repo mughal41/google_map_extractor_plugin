@@ -49,7 +49,7 @@ Needs Ubuntu or Debian, SSH, and root or a user with passwordless sudo. On the S
 legion vps key                          # prints a command: run it on the VPS as root or a user with sudo, it lets the General in
 legion vps check 203.0.113.7            # reachable, admin rights, memory, Google; changes nothing
 legion vps add Falcon 203.0.113.7       # installs everything and starts it
-legion vps repair Falcon                # installs again, which also updates it
+legion vps repair Falcon                # installs again, which also updates it; --all: every soldier
 legion vps remove Falcon
 ```
 

@@ -19,6 +19,7 @@ const MAX_CARDS = PAGE_SIZE * MAX_PAGES;
 /** In case the list never says that it ended. */
 const MAX_LOOKS = 40;
 const CONSENT_MS = 15_000;
+const MAX_DECLINES = 2;
 /** A fresh browser now and then keeps memory flat. */
 const JOBS_PER_BROWSER = 25;
 
@@ -43,12 +44,23 @@ async function rejectCookies(page: Page): Promise<boolean> {
   const byName = page.getByRole('button', { name: /^(reject all|alle ablehnen)$/i });
   // The form that declines, whatever language its button is in.
   const byForm = page.locator('form:has(input[name="set_eom"][value="true"])').locator('button, input[type="submit"]');
-  try {
-    // Phones and computers get a button each, and one of the two is hidden.
-    await byName.or(byForm).filter({ visible: true }).first().click({ timeout: CONSENT_MS });
-    await page.waitForURL((url) => !url.hostname.startsWith('consent.'), { waitUntil: 'domcontentloaded', timeout: CONSENT_MS });
-    return true;
-  } catch { return false; }
+  const button = byName.or(byForm).filter({ visible: true }).first();
+  // The button is there a moment before it works, so an early click can go nowhere. Then it is clicked once more.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      // Phones and computers get a button each, and one of the two is hidden.
+      await button.waitFor({ timeout: CONSENT_MS });
+      await page.waitForTimeout(2000 + Math.random() * 2000);
+      await button.click({ timeout: CONSENT_MS });
+      await page.waitForURL((url) => !url.hostname.startsWith('consent.'), { waitUntil: 'domcontentloaded', timeout: CONSENT_MS });
+      return true;
+    } catch (error) {
+      if (!new URL(page.url()).hostname.startsWith('consent.')) return true;
+      console.log(`Declining the cookies failed: ${(error as Error).message.split('\n')[0]}`);
+      if (!await button.count()) return false;
+    }
+  }
+  return false;
 }
 
 /** Keeps the last reply that could not be read, so its cause can be found without searching again. */
@@ -115,6 +127,7 @@ export class MapsSearcher {
   async #search(page: Page, job: Job): Promise<SearchResult> {
     const bodies: Promise<string>[] = [];
     let blocked: FailCode | null = null;
+    let declines = 0;
     page.on('response', (response) => {
       // Also after the cookie page, which leads on to the map by itself.
       if (response.request().isNavigationRequest() && response.frame() === page.mainFrame() && blockingReason(response.url(), response.status()) === 'BLOCKED') blocked ??= 'BLOCKED';
@@ -133,9 +146,19 @@ export class MapsSearcher {
       }
     });
     const waitForPage = async (count: number, timeout: number): Promise<boolean> => {
-      const deadline = Date.now() + timeout;
+      let deadline = Date.now() + timeout;
       while (bodies.length < count && Date.now() < deadline) {
-        blocked ??= blockingReason(page.url());
+        const now = blockingReason(page.url());
+        // It can come up at any moment, also when the map has already begun to load.
+        if (now === 'CONSENT_REQUIRED' && !blocked && declines < MAX_DECLINES) {
+          declines += 1;
+          if (await rejectCookies(page)) {
+            this.#declined = (await page.context().cookies('https://www.google.com')).filter((cookie) => cookie.name === 'SOCS');
+            deadline = Date.now() + timeout;
+            continue;
+          }
+        }
+        blocked ??= now;
         if (blocked) throw new SearchError(blocked, `Google answered with ${new URL(page.url()).pathname}`);
         await page.waitForTimeout(250);
       }
@@ -143,12 +166,8 @@ export class MapsSearcher {
     };
 
     const response = await page.goto(searchUrl(job.query, job.tile), { waitUntil: 'domcontentloaded', timeout: 45_000 });
-    blocked ??= blockingReason(page.url(), response?.status());
-    if (blocked === 'CONSENT_REQUIRED') {
-      blocked = null;
-      if (await rejectCookies(page)) this.#declined = (await page.context().cookies('https://www.google.com')).filter((cookie) => cookie.name === 'SOCS');
-      blocked ??= blockingReason(page.url());
-    }
+    const first = blockingReason(page.url(), response?.status());
+    if (first !== 'CONSENT_REQUIRED') blocked ??= first;
     if (!await waitForPage(1, FIRST_RESPONSE_MS)) throw new SearchError('TIMEOUT', 'No search response');
 
     const places = new Map<string, Place>();

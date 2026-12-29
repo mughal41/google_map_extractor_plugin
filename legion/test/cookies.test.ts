@@ -20,11 +20,13 @@ describe('Google’s cookie page', { skip: hasBrowser ? false : 'Playwright has 
   let afterwards: { status: number; headers?: Record<string, string>; body?: string };
   let shown: number;
   let answers: string[];
+  let leads: string;
 
   beforeEach(() => {
     searcher = new MapsSearcher();
     [consent, shown, answers] = [PAGE, 0, []];
     afterwards = { status: 200 };
+    leads = '<script>location.replace("https://consent.google.com/m?continue=x")</script><p>going</p>';
     chromium.launch = async function (this: typeof chromium, options) {
       const browser: Browser = await launch.call(chromium, { ...options, chromiumSandbox: false });
       const newContext = browser.newContext.bind(browser);
@@ -43,7 +45,7 @@ describe('Google’s cookie page', { skip: hasBrowser ? false : 'Playwright has 
           if (url.pathname.endsWith('/after')) return html(afterwards.body ?? MAP, afterwards.status, afterwards.headers);
           if (url.pathname.startsWith('/maps/search')) {
             const cookies = (await context.cookies('https://www.google.com')).some((c) => c.name === 'SOCS');
-            return html(cookies ? MAP : '<script>location.replace("https://consent.google.com/m?continue=x")</script><p>going</p>');
+            return html(cookies ? MAP : leads);
           }
           return route.abort();
         });
@@ -65,6 +67,18 @@ describe('Google’s cookie page', { skip: hasBrowser ? false : 'Playwright has 
 
   test('finds the button in another language', async () => {
     consent = `${form(false, '<button>Tout accepter</button>')}${form(true, '<button>Tout refuser</button>')}`;
+    assert.ok((await searcher.run(job)).places.length > 0);
+    assert.deepEqual(answers, ['set_eom=true']);
+  });
+
+  test('declines also when the page comes after the map has begun to load', async () => {
+    leads = '<title>map</title><p>loading</p><script>setTimeout(() => location.replace("https://consent.google.com/m?continue=x"), 1500)</script>';
+    assert.ok((await searcher.run(job)).places.length > 0);
+    assert.deepEqual(answers, ['set_eom=true']);
+  });
+
+  test('declines also when the button needs a moment before it works', async () => {
+    consent = `${PAGE}<script>const early = (e) => e.preventDefault(); addEventListener('submit', early, true); setTimeout(() => removeEventListener('submit', early, true), 1200)</script>`;
     assert.ok((await searcher.run(job)).places.length > 0);
     assert.deepEqual(answers, ['set_eom=true']);
   });

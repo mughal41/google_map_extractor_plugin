@@ -73,6 +73,17 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     await sql(`update jobs set status = 'done', finished_at = now() where area_id = (select area_id from jobs where id = $1)`, values);
   };
 
+  test('installing again ends a pause for the cookie page, but not one by a person', async () => {
+    const [a] = [await worker('a'), await worker('b')];
+    await store.fail(a, { jobId: (await claim(a)).id, leaseToken: (await sql(`select lease_token from jobs where worker = 'a'`)).rows[0].lease_token, code: 'CONSENT_REQUIRED', message: 'x' });
+    await store.setWorkerPaused('b', true);
+    const paused = async () => (await sql('select paused, pause_reason from workers order by name')).rows;
+    assert.deepEqual(await paused(), [{ paused: true, pause_reason: 'consent' }, { paused: true, pause_reason: null }]);
+    await store.addWorker('a', 'a');
+    await store.addWorker('b', 'b');
+    assert.deepEqual(await paused(), [{ paused: false, pause_reason: null }, { paused: true, pause_reason: null }]);
+  });
+
   test('places read from the list on screen fill gaps and never replace a full reply', async () => {
     const w = await worker('w', 'ip-1');
     const full = place(1, { address: '1 Mall Rd, Lahore, 54000, Pakistan', categories: ['Pharmacy', 'Store'], hours: { monday: ['9 AM–5 PM'] }, rating: 4 });

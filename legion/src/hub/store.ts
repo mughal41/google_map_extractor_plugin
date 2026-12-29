@@ -93,7 +93,9 @@ export class Store {
       await tx.query('insert into egress (key) values ($1) on conflict do nothing', [egress]);
       await tx.query(
         `insert into workers (name, token_hash, egress_key) values ($1, $2, $3)
-         on conflict (name) do update set token_hash = excluded.token_hash, egress_key = excluded.egress_key`,
+         on conflict (name) do update set token_hash = excluded.token_hash, egress_key = excluded.egress_key,
+                -- A fresh installation gets another try at the cookie page. A pause by a person stays.
+                paused = workers.paused and workers.pause_reason is distinct from 'consent', pause_reason = nullif(workers.pause_reason, 'consent')`,
         [name, hashToken(token), egress]);
     });
     return token;

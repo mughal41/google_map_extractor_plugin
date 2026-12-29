@@ -10,7 +10,7 @@ On the master:
   vps check <address> [--user root] [--port 22] can it be reached and used?
   vps add [name] <address> [--user] [--port]    check it, install everything and add it to the fleet, in an
                                                 LXD container of its own; --direct: straight on the VPS
-  vps repair <name>                             install again, which also updates it
+  vps repair <name> | --all                     install again, which also updates it
   vps remove <name>                             delete Legion from the VPS and take it out of the fleet; other
                                                 programs there are not touched; --anyway: also if it is gone
   worker-add <name> --egress <ip-name>          only register a worker, and print its token
@@ -44,7 +44,7 @@ const { positionals: [command, ...args], values } = parseArgs({
   allowPositionals: true,
   options: {
     egress: { type: 'string' }, country: { type: 'string' }, category: { type: 'string' }, day: { type: 'string' }, soldier: { type: 'string' },
-    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false }, direct: { type: 'boolean', default: false }, anyway: { type: 'boolean', default: false }, check: { type: 'boolean', default: false },
+    user: { type: 'string', default: 'root' }, port: { type: 'string', default: '22' }, yes: { type: 'boolean', default: false }, direct: { type: 'boolean', default: false }, anyway: { type: 'boolean', default: false }, check: { type: 'boolean', default: false }, all: { type: 'boolean', default: false },
   },
 });
 
@@ -132,6 +132,18 @@ async function vps(store: Store): Promise<void> {
       return installed(name, links.startSetup(name, target(address), found.hostKey));
     }
     case 'repair': {
+      if (values.all) {
+        links.sync = async () => undefined;
+        const failed: string[] = [];
+        // One after another, so the rest of the fleet goes on collecting.
+        for (const { name, link } of await store.links()) {
+          console.log(`\n${name}`);
+          try { await installed(name, links.startSetup(name, link, link.hostKey)); } catch { failed.push(name); }
+        }
+        if (failed.length) throw new Error(`Not updated: ${failed.join(', ')}. The step marked FAIL says why. The others are up to date.`);
+        console.log('\nEvery soldier is up to date.');
+        return;
+      }
       const link = (await store.links()).find((l) => l.name === rest[0])?.link;
       if (!link) throw new Error(`No linked VPS "${rest[0] ?? ''}"`);
       links.sync = async () => undefined;
