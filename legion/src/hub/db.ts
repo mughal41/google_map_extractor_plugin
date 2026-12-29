@@ -8,7 +8,12 @@ pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 export function createPool(connectionString: string): pg.Pool {
   // The daily limit resets at midnight in the hub's own time zone.
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return new pg.Pool({ connectionString, max: 10, options: `-c timezone=${timezone}` });
+  const pool = new pg.Pool({ connectionString, max: 10, options: `-c timezone=${timezone}` });
+  // PostgreSQL restarts now and then, for example for an update. Without listeners a lost connection would end the
+  // process; with them only a query running at that moment fails, and the next one connects again.
+  pool.on('error', (error) => console.error(`Database connection lost: ${error.message}`));
+  pool.on('connect', (client) => { client.on('error', () => undefined); });
+  return pool;
 }
 
 export async function migrate(pool: pg.Pool): Promise<void> {
