@@ -2,6 +2,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { chromium, type Browser, type BrowserContext, type Cookie, type Page } from 'playwright';
 import { decodeResponse, UnreadableResponseError } from '../maps/decode.ts';
+import { placeFromCard, readCards } from '../maps/list.ts';
 import { parseSearchResponse, rawPlaces } from '../maps/parser.ts';
 import type { FailCode, Job, Place } from '../protocol.ts';
 import { isTileFull, searchUrl } from '../plan/tiles.ts';
@@ -11,6 +12,12 @@ const MAX_PAGES = 6;
 const FIRST_RESPONSE_MS = 45_000;
 const NEXT_RESPONSE_MS = 4_000;
 const SCROLL_ATTEMPTS = 5;
+/** Between two looks at the list. Slow, like somebody reading it. */
+const READING_MS = [3000, 7000] as const;
+/** Google ends a list at about 120 results. */
+const MAX_CARDS = PAGE_SIZE * MAX_PAGES;
+/** In case the list never says that it ended. */
+const MAX_LOOKS = 40;
 const CONSENT_MS = 15_000;
 /** A fresh browser now and then keeps memory flat. */
 const JOBS_PER_BROWSER = 25;
@@ -19,6 +26,8 @@ export class SearchError extends Error {
   readonly code: FailCode;
   constructor(code: FailCode, message: string) { super(message); this.code = code; }
 }
+
+const readingTime = () => READING_MS[0] + Math.random() * (READING_MS[1] - READING_MS[0]);
 
 export interface SearchResult { places: Place[]; pages: number; saturated: boolean }
 
@@ -145,7 +154,16 @@ export class MapsSearcher {
     const places = new Map<string, Place>();
     let pages = 0;
     for (;;) {
-      const batch = parseSearchResponse(await bodies[pages]!);
+      let batch: Place[];
+      try { batch = parseSearchResponse(await bodies[pages]!); } catch (error) {
+        if (!(error instanceof UnreadableResponseError)) throw error;
+        // Google locked this reply. What it shows on screen is still there to read.
+        const listed = await this.#readList(page);
+        for (const place of listed) if (!places.has(place.placeId)) places.set(place.placeId, place);
+        pages = Math.max(pages, Math.ceil(listed.length / PAGE_SIZE));
+        console.log(`Google's reply could not be read, so ${listed.length} places were read from the list on screen`);
+        break;
+      }
       if (!pages) await keepSample(job.category, await bodies[0]!);
       pages += 1;
       for (const place of batch) places.set(place.placeId, place);
@@ -161,12 +179,40 @@ export class MapsSearcher {
     return { places: found, pages, saturated: isTileFull(job.tile, found) };
   }
 
+  /** Reads the list on screen to its end, a screen at a time. */
+  async #readList(page: Page): Promise<Place[]> {
+    const feed = page.locator('[role="feed"]').first();
+    const nothing = page.getByText(/^Google Maps can't find /).first();
+    try { await feed.or(nothing).first().waitFor({ timeout: 15_000 }); } catch {
+      throw new SearchError(blockingReason(page.url()) ?? 'PARSER_DRIFT', 'Google locked its reply and shows no list of results');
+    }
+    if (!await feed.count()) return [];
+    let seen = 0;
+    for (let quiet = 0, looks = 0; quiet < SCROLL_ATTEMPTS && looks < MAX_LOOKS; looks += 1) {
+      await page.waitForTimeout(readingTime());
+      const blocked = blockingReason(page.url());
+      if (blocked) throw new SearchError(blocked, `Google answered with ${new URL(page.url()).pathname}`);
+      const { cards, ended } = await feed.evaluate((element) => {
+        element.scrollBy({ top: element.clientHeight * 2, behavior: 'smooth' });
+        return { cards: element.querySelectorAll('a[href*="/maps/place/"]').length, ended: /reached the end of the list/i.test(element.textContent ?? '') };
+      });
+      const atBottom = await feed.evaluate((element) => element.scrollTop + element.clientHeight >= element.scrollHeight - 20);
+      quiet = cards > seen || !atBottom ? 0 : quiet + 1;
+      seen = Math.max(seen, cards);
+      if (ended || seen >= MAX_CARDS) break;
+    }
+    const cards = await readCards(feed);
+    const places = cards.map(placeFromCard).filter((p) => p !== null);
+    if (cards.length && places.length < cards.length / 2) throw new SearchError('PARSER_DRIFT', `${cards.length} results on screen, but only ${places.length} could be read`);
+    return places;
+  }
+
   /** Scrolls until the next page arrives. One scroll is not enough: the list ignores it while still loading. */
   async #scrollForMore(page: Page, arrived: (timeout: number) => Promise<boolean>): Promise<boolean> {
     const feed = page.locator('[role="feed"]').first();
     await feed.waitFor({ timeout: 10_000 });
     for (let attempt = 0; attempt < SCROLL_ATTEMPTS; attempt += 1) {
-      await page.waitForTimeout(1500 + Math.random() * 1500);
+      await page.waitForTimeout(readingTime());
       const ended = await feed.evaluate((element) => {
         element.scrollTo(0, element.scrollHeight);
         return /reached the end of the list/i.test(element.textContent ?? '');

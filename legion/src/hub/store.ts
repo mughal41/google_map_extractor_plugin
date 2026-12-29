@@ -1,4 +1,6 @@
 /** Every rule about who may search what, and when, lives here and runs inside a database transaction. */
+import { countryCode, townAt } from '../plan/towns.ts';
+import { fillGaps } from './gaps.ts';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 import type { ClaimResponse, Completion, Failure, Host, Place } from '../protocol.ts';
@@ -512,7 +514,7 @@ export class Store {
         await tx.query(`update workers set paused = true, pause_reason = 'consent' where name = $1`, [worker.name]);
       } else if (failure.code === 'PARSER_DRIFT') {
         const { rows: [count] } = await tx.query<{ n: number }>(`select count(*) as n from events where code = 'PARSER_DRIFT' and at > now() - interval '1 hour'`);
-        if (count!.n >= RULES.driftsBeforePause) await this.#pause(tx, 'Google changed its response format; the parser needs an update');
+        if (count!.n >= RULES.driftsBeforePause) await this.#pause(tx, `Google's results could not be read: ${failure.message.slice(0, 160)}`);
       }
     });
   }
@@ -623,6 +625,12 @@ export class Store {
 
   async #savePlaces(tx: Tx, places: Place[], category: string, worker: string): Promise<number> {
     if (!places.length) return 0;
+    // The list on screen names no town, so it is worked out from the position.
+    const brief = places.filter((p) => p.brief).map((p) => {
+      const town = townAt(p.lat, p.lng);
+      return { ...p, city: p.city ?? town?.name ?? null, countryCode: p.countryCode ?? countryCode(town) };
+    });
+    const addedBrief = await fillGaps(tx, brief, worker);
     const { rows } = await tx.query<{ inserted: boolean }>(
       `insert into places as p (place_id, cid, name, categories, address, street, city, postal_code, country_code,
               lat, lng, phone, website, rating, review_count, hours, timezone, image_url, amenities, closed, extra, found_by)
@@ -649,11 +657,11 @@ export class Store {
               image_url    = coalesce(excluded.image_url, p.image_url),
               amenities    = coalesce(excluded.amenities, p.amenities),
               extra        = case when excluded.extra is null then p.extra else coalesce(p.extra, '{}') || excluded.extra end
-       returning (xmax = 0) as inserted`, [JSON.stringify(places), worker]);
+       returning (xmax = 0) as inserted`, [JSON.stringify(places.filter((p) => !p.brief)), worker]);
     await tx.query(
       `insert into place_categories (place_id, category) select unnest($1::text[]), $2 on conflict do nothing`,
       [places.map((p) => p.placeId), category]);
-    return rows.filter((r) => r.inserted).length;
+    return addedBrief + rows.filter((r) => r.inserted).length;
   }
 
   async #lockLease(tx: Tx, worker: Worker, jobId: number, leaseToken: string) {

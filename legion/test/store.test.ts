@@ -73,6 +73,20 @@ describe('store', { skip: url ? false : 'LEGION_TEST_DATABASE_URL is not set' },
     await sql(`update jobs set status = 'done', finished_at = now() where area_id = (select area_id from jobs where id = $1)`, values);
   };
 
+  test('places read from the list on screen fill gaps and never replace a full reply', async () => {
+    const w = await worker('w', 'ip-1');
+    const full = place(1, { address: '1 Mall Rd, Lahore, 54000, Pakistan', categories: ['Pharmacy', 'Store'], hours: { monday: ['9 AM–5 PM'] }, rating: 4 });
+    await finish(w, await claim(w), [full]);
+    const listed = (n: number, more: Partial<Place> = {}) => place(n, { brief: true, city: null, countryCode: null, lat: 31.55, lng: 74.35, address: '1 Mall Rd', phone: '+92 42 1', rating: 4.5, ...more });
+    assert.equal((await finish(w, await claim(w), [listed(1, { categories: ['Drug store'], closed: 'temporarily' }), listed(2)])).added, 1);
+    const { rows } = await sql('select * from places order by place_id');
+    assert.deepEqual([rows[0].address, rows[0].categories, rows[0].phone, rows[0].rating, rows[0].closed, rows[0].hours], [full.address, full.categories, '+92 42 1', 4.5, 'temporarily', full.hours]);
+    assert.deepEqual([rows[1].city, rows[1].country_code, rows[1].found_by], ['Lahore', 'PK', 'w']);
+    // A full reply later replaces what the list said.
+    await finish(w, await claim(w), [place(2, { address: '2 Mall Rd, Lahore', website: 'https://x.example' })]);
+    assert.equal((await sql('select address from places order by place_id')).rows[1].address, '2 Mall Rd, Lahore');
+  });
+
   test('every country and town is there, in order, before any search exists', async () => {
     assert.deepEqual((await reports.countries()).map((c) => c.name), ['Pakistan', 'United Arab Emirates', 'Oman']);
     assert.equal((await sql('select count(*) as n from jobs')).rows[0].n, 0);

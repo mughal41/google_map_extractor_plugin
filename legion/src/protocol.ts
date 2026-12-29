@@ -22,6 +22,8 @@ export const placeSchema = z.object({
   imageUrl: z.string().nullable(),
   amenities: z.record(z.string(), z.array(z.string())).nullable(),
   closed: z.enum(['temporarily', 'permanently']).nullable(),
+  /** Read from the list on screen, which shows less than a full reply. */
+  brief: z.literal(true).optional(),
   /** Only what this kind of place has. Empty parts are left out. */
   extra: z.object({
     services: z.array(z.string()).optional(),

@@ -87,7 +87,10 @@ one IP share its limit.
 - 200 searches a day to start, 500 at most, 60–90 seconds apart. Google publishes no safe number; these are guesses.
 - A week without a block raises the limit 10%.
 - A block rests that IP for 24 hours, halves its limit and returns the job. Two blocks in 7 days pause the fleet.
-- Three unreadable responses within an hour pause the fleet: Google changed its format and `src/maps/parser.ts` needs an update.
+- Google sends some replies encrypted. Legion leaves those alone and reads the list of results on screen instead
+  (`src/maps/list.ts`). That shows less: no opening hours, one category, and a phone number or website for only some places.
+  Such places fill gaps and never replace fuller data.
+- Three searches within an hour that cannot be read either way pause the fleet, and the alert says why.
 
 There is no CAPTCHA solving, proxy rotation or browser disguise. Google's terms do not allow bulk collection, so
 limits lower the chance of a block but cannot rule it out.
