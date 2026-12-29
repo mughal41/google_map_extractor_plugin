@@ -30,6 +30,8 @@ function what(plan, s) {
 const where = (plan, now) => (plan.focus ? `${plan.focus} first, then country by country` : `Country by country${now ? `, now ${now}` : ''}`);
 const when = (plan, s) => (plan.schedule ? hoursText(plan.schedule) : `${hoursText(s.schedule)}, like the fleet`);
 const short = (plan, s) => [firstOf(plan, s).length ? some(firstWords(plan, s), 2) : 'Everything', plan.focus && `in ${plan.focus}`, plan.schedule && hoursText(plan.schedule)].filter(Boolean).join(', ').replace(/^./, (x) => x.toUpperCase());
+/** The whole plan in a sentence or two, for its card. */
+const summary = (plan, s) => [firstOf(plan, s).length ? `${title(some(firstWords(plan, s), 2))} first, then the rest` : 'Every category, one after the other', plan.focus ? `Starts in ${plan.focus}` : !plan.id && 'Country by country', plan.schedule && `Works ${hoursText(plan.schedule)}`].filter(Boolean).join('. ');
 
 const line = (name, label, text) => el('li', { data: { key: label } }, icon(name), el('div', { className: 'who' }, el('span', { className: 'sub' }, label), el('strong', {}, text)));
 const story = (plan, s, now) => [line('layers', 'What', what(plan, s)), line('places', 'Where', where(plan, now)), line('clock', 'When', when(plan, s))];
@@ -245,11 +247,13 @@ export async function makePlan(names = [], old = null) {
 const remove = (p) => act({ action: 'plan-remove', id: p.id }, `${p.name} was removed`, (r) => ({ action: 'plan-restore', plan: { ...r.plan }, soldiers: r.soldiers }));
 
 /** Every plan, and who follows it. */
-export const plansPanel = (s) => panel('Plans', 'What soldiers do first, and when. Give one to as many soldiers as you like.', el('ul', { className: 'plan-cards' }, every(s).map((p) => {
+export const plansPanel = (s) => panel('Plans', 'What soldiers do first, and when. Every soldier follows one plan.', el('ul', { className: 'plan-cards' }, every(s).map((p) => {
   const soldiers = s.workers.filter((w) => planOf(w, s) === p).map((w) => w.name);
-  return el('li', { data: { key: p.id ?? 'standard', tip: [p.name, what(p, s), where(p), when(p, s)].join('\n') } },
-    el('div', { className: 'title' }, el('span', { className: `tile${soldiers.length ? ' solid' : ''}` }, icon(picture(p))), el('div', { className: 'who' }, el('strong', {}, p.name), el('span', { className: 'sub' }, short(p, s))),
+  const all = soldiers.length === s.workers.length;
+  return el('li', { data: { key: p.id ?? 'standard' } },
+    el('div', { className: 'title' }, el('span', { className: `tile${soldiers.length ? ' solid' : ''}` }, icon(picture(p))), el('div', { className: 'who' }, el('strong', {}, p.name), el('span', { className: 'sub' }, summary(p, s))),
       p.id && el('span', { className: 'plan-tools' }, button(icon('edit'), () => makePlan([], p), { className: 'bare', 'aria-label': `Edit ${p.name}` }), button(icon('trash'), () => remove(p), { className: 'bare', 'aria-label': `Remove ${p.name}` }))),
-    el('div', { className: 'plan-foot' }, soldiers.length ? el('span', { className: 'plan-soldiers' }, soldiers.slice(0, 4).map((n) => avatar(n)), el('span', { className: 'sub' }, some(soldiers, 2))) : el('span', { className: 'sub' }, 'Nobody follows it'),
-      button('Give to…', () => givePlan(p.id), { 'aria-label': `Give ${p.name} to soldiers` })));
+    el('div', { className: 'plan-foot' }, soldiers.length ? el('span', { className: 'plan-soldiers', data: { tip: `Following ${p.name}\n${list(soldiers)}` } }, soldiers.slice(0, 3).map((n) => avatar(n)), chip('on', all ? soldiers.length > 1 ? `All ${soldiers.length} soldiers` : soldiers[0] : `${soldiers.length} of ${s.workers.length} soldiers`)) : chip('', 'Not in use'),
+      // Everyone is on the standard plan until another plan is chosen, so there is nothing to choose here then.
+      (p.id || !all) && button('Choose soldiers', () => givePlan(p.id), { 'aria-label': `Choose soldiers for ${p.name}` })));
 }), el('li', { className: 'enlist-slot', data: { key: '+plan' } }, button([el('span', { className: 'tile' }, icon('plus')), el('strong', {}, 'New plan'), el('span', { className: 'sub' }, 'Your own what, where and when')], () => makePlan()))));

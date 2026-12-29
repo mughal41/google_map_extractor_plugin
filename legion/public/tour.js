@@ -29,7 +29,7 @@ const TOUR = {
     [inPage('categories', '.board'), 'What is searched, and when', 'Switched-on categories are searched from left to right, top to bottom. Drag a card to change that order. The server button on a card gives it to chosen soldiers.'],
     [action, 'Add a category', 'Type anything you would type into Google Maps, such as car washes.'] ] },
   schedule: { name: 'Schedule', steps: [
-    [card('schedule', 'Plans'), 'Plans', 'A plan says what is collected first, where and when. Some are ready-made. Give to… chooses its soldiers, and New plan makes your own.'],
+    [card('schedule', 'Plans'), 'Plans', 'A plan says what is collected first, where and when. Some are ready-made. Choose soldiers sets who follows it, and New plan makes your own.'],
     [card('schedule', 'Country timeline'), 'What comes when', 'When each country should start and finish. It is worked out again whenever a soldier, limit or category changes.'],
     [card('schedule', 'Soldiers today'), 'Who works when', 'Plan shows what one soldier does and lets you change it. Working hours sets the hours of the fleet, for example only at night.'] ] },
   data: { name: 'Data', steps: [
